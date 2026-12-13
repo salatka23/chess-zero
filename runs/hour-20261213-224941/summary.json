@@ -1,0 +1,30 @@
+{
+  "start_iteration": 4,
+  "end_iteration": 187,
+  "elapsed_s": 3608.9293875000003,
+  "iterations": 183,
+  "games": 46848,
+  "steps": 187392,
+  "compare_window": 10,
+  "total": {
+    "first": 2.925067537277937,
+    "last": 2.3502176996320485,
+    "change": -0.5748498376458886
+  },
+  "policy": {
+    "first": 2.8659826040267946,
+    "last": 2.295167255401611,
+    "change": -0.5708153486251835
+  },
+  "value": {
+    "first": 0.0590849332511425,
+    "last": 0.05505044423043728,
+    "change": -0.0040344890207052245
+  },
+  "positions": 6487705,
+  "evaluations": 205510629,
+  "white_wins": 9215,
+  "black_wins": 8869,
+  "draws": 28764,
+  "ply_limit_draws": 5672
+}

@@ -17,6 +17,26 @@ git lfs pull
 
 Follow [Setup on another machine](#setup-on-another-machine) for the dependencies. The [iteration-four checkpoint](runs/hour-20261213-224941/before.pt) includes the optimizer, training replay and random number generator states.
 
+## One hour of training on the RTX 5080
+
+The [starting checkpoint](runs/hour-20261213-224941/before.pt) was already at iteration 4. The [one-hour checkpoint](runs/hour-20261213-224941/after-1h.pt) finished at iteration 187 and is also the version of `runs/fp32/latest.pt` shipped with this run. Both files can resume training. The 2,574,138-parameter model stayed in FP32.
+
+The run finished its last iteration at 60 minutes and 9 seconds. It generated 46,848 games and 6,487,705 positions over 183 iterations. Each iteration used 256 games, 32 simulations per move, a 50,000-position replay buffer and 1,024 SGD updates with batches of 128. C++ search overlapped with CUDA Graph inference.
+
+**Playing strength.** The one-hour model won 150 games, drew 106 and lost 0 against the starting model. It scored 79.3% counting a draw as half a point. Both sides got 32 simulations per move and played both colors from each of 128 seeded four-ply openings. This comparison only measures the two checkpoints against each other. [Match records](runs/hour-20261213-224941/match.json) include the moves and termination reasons.
+
+```sh
+python -m azchess match runs/hour-20261213-224941/after-1h.pt runs/hour-20261213-224941/before.pt --pairs 128 --simulations 32 --max-plies 256 --seed 123 --backend cpp --device cuda --cuda-graphs
+```
+
+**Training loss.** Comparing the first and last ten iterations, mean total loss went from 2.925 to 2.350. Policy cross-entropy fell from 2.866 to 2.295 and value MSE went from 0.059 to 0.055. See [per-iteration losses](runs/hour-20261213-224941/loss.csv) and [full metrics](runs/hour-20261213-224941/metrics.jsonl).
+
+![Training loss over the hour](runs/hour-20261213-224941/loss.png)
+
+**Fresh positions.** A separate CPU evaluator sampled 1,024 positions from each of 30 newly played batches, starting at iteration 42. For each batch it scored the starting model and the model immediately before and after the learner trained on that batch. Before training on each batch, value MSE averaged 0.307, compared with 0.263 for always predicting a draw. After training on the batch, MSE averaged 0.018. This gap suggests overfitting. These samples come from changing self-play games, and positions in a game are correlated.
+
+The policy target is a distribution of search visits. Subtracting its entropy from cross-entropy gives the KL divergence from search to the network. On those same samples this averaged 0.991 nats for the starting model and 0.354 for the model that generated the games. See the [diagnostic plot](runs/hour-20261213-224941/fresh.png) and [sampled metrics](runs/hour-20261213-224941/fresh_eval.jsonl). To regenerate the plots, install Matplotlib and run `plot.py` and `plot_fresh.py` in the [run directory](runs/hour-20261213-224941/).
+
 ## Play against the checkpoint
 
 On this Windows machine, double-click **Play Chess.cmd**. For a fresh install, add the optional GUI dependency with `python -m pip install -e ".[play]"` in the project environment. From the project directory, `python -m azchess.play` opens the board using `runs/fp32/latest.pt`. Pass another training checkpoint as the first argument to play against it instead.
