@@ -1,8 +1,21 @@
-# FP32 chess self-play
+# Chess Zero
 
 This project trains a small AlphaZero-style chess network from random weights on one GPU. PyTorch provides the network and CUDA operations. The C++20 backend implements standard chess and batched tree search. [python-chess](https://python-chess.readthedocs.io/) tracks played moves and supplies the reference implementation. Training starts without engine evaluations, human games or pretrained weights.
 
-The board and move representations follow Tables S1 and S2 of [Silver et al., 2017](https://arxiv.org/pdf/1712.01815). This is a local implementation with synchronous, batched search and a single learner. The scale, search budget, heads and training schedule are choices for this project. A short run demonstrates that the pipeline works. It gives no reliable strength estimate.
+The board and move representations follow Tables S1 and S2 of [Silver et al., 2017](https://arxiv.org/pdf/1712.01815). This implementation uses batched search, optional CPU/GPU overlap and a single learner. The scale, search budget, heads and training schedule are choices for this project.
+
+## Get the project
+
+Install Git LFS before cloning to retrieve the model checkpoints and game history. If you have already cloned the repository, run `git lfs pull` in the project directory.
+
+```sh
+git lfs install
+git clone https://github.com/salatka23/chess-zero.git
+cd chess-zero
+git lfs pull
+```
+
+Follow [Setup on another machine](#setup-on-another-machine) for the dependencies. The [iteration-four checkpoint](runs/hour-20261213-224941/before.pt) includes the optimizer, training replay and random number generator states.
 
 ## Play against the checkpoint
 

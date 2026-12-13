@@ -1,0 +1,35 @@
+{
+  "device": "NVIDIA GeForce RTX 5080",
+  "platform": "Windows-11-10.0.22631-SP0",
+  "torch": "2.11.0+cu128",
+  "cuda": "12.8",
+  "precision": "fp32",
+  "tf32": false,
+  "iteration": 4,
+  "model": {
+    "channels": 128,
+    "blocks": 8
+  },
+  "batch_size": 16,
+  "repeats_per_trial": 100,
+  "first_forward_ms": 189.80409999994663,
+  "forward_ms": 2.956134999999449,
+  "forward_positions_per_s": 5412.472705070297,
+  "evaluator_ms": 3.4121189999996204,
+  "evaluator_positions_per_s": 4689.168226548306,
+  "forward_trials_ms": [
+    2.9548030000000836,
+    2.956134999999449,
+    2.945300999999745,
+    2.962718000001132,
+    2.95728199999985
+  ],
+  "evaluator_trials_ms": [
+    3.4124870000005103,
+    3.5032169999999496,
+    3.3952290000001994,
+    3.4069199999999,
+    3.4121189999996204
+  ],
+  "peak_allocated_mib": 26.41357421875
+}
