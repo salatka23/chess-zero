@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "azchess"
+version = "0.1.0"
+description = "Single-GPU AlphaZero-style chess and inference experiments"
+requires-python = ">=3.10"
+dependencies = ["chess==1.11.2", "numpy>=1.24", "torch>=2.6"]
+
+[project.optional-dependencies]
+play = ["PySide6-Essentials>=6.8,<7"]
+test = ["pytest>=8"]
+native = ["pybind11>=2.13", "setuptools>=75"]
+
+[tool.setuptools]
+packages = ["azchess"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 105

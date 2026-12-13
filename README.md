@@ -1,0 +1,152 @@
+# FP32 chess self-play
+
+This project trains a small AlphaZero-style chess network from random weights on one GPU. PyTorch provides the network and CUDA operations. The C++20 backend implements standard chess and batched tree search. [python-chess](https://python-chess.readthedocs.io/) tracks played moves and supplies the reference implementation. Training starts without engine evaluations, human games or pretrained weights.
+
+The board and move representations follow Tables S1 and S2 of [Silver et al., 2017](https://arxiv.org/pdf/1712.01815). This is a local implementation with synchronous, batched search and a single learner. The scale, search budget, heads and training schedule are choices for this project. A short run demonstrates that the pipeline works. It gives no reliable strength estimate.
+
+## Play against the checkpoint
+
+On this Windows machine, double-click **Play Chess.cmd**. For a fresh install, add the optional GUI dependency with `python -m pip install -e ".[play]"` in the project environment. From the project directory, `python -m azchess.play` opens the board using `runs/fp32/latest.pt`. Pass another training checkpoint as the first argument to play against it instead.
+
+You start as White. Click a piece and its destination or drag it. **New game** lets you choose either color. **Undo** (Ctrl+Z) cancels an active search or takes back the last pair of moves. **Flip** (F) changes only the view. Choose 1, 3, 5 or 10 seconds per computer move. The default is 5 seconds.
+
+The app loads the checkpoint once, warms up the evaluator and runs noise-free PUCT on a worker thread. Search adds simulations to one tree until the time budget expires and plays the most visited move. The app uses C++ search and CUDA Graphs when available, with Python and CPU fallbacks. It reads the model without training or saving to the checkpoint.
+
+## Continue the local run
+
+In PowerShell, from the project directory, use the existing virtual environment.
+
+```powershell
+$python = ".\.venv\Scripts\python.exe"
+& $python -m azchess train --device cuda --backend cpp --cuda-graphs --resume runs/fp32/latest.pt --iterations 5 --games 64 --steps 256
+& $python -m azchess analyze runs/fp32/latest.pt --moves e2e4 e7e5 --simulations 128
+& $python -m pytest -q
+```
+
+Each iteration adds a batch of games, performs SGD updates, then replaces `latest.pt` via a temporary file. The checkpoint holds the network including BatchNorm statistics, momentum buffers, replay, configuration, iteration, NumPy generator and PyTorch CPU RNG. Sampling uses NumPy. There are no stochastic CUDA layers. Resuming restores these states, though floating-point differences across devices can change search trajectories. Stopping mid-iteration leaves the last completed checkpoint.
+
+- `games.jsonl` records each game's UCI moves, result and termination reason.
+- `metrics.jsonl` records search throughput, batch sizes, training losses, outcomes and GPU memory. `peak_allocated_mib` counts live tensor storage, while `peak_reserved_mib` includes PyTorch allocator reservations. Both exclude the CUDA context, driver and other applications.
+- `evaluator_s` is part of `selfplay_s`. It includes host transfers, network inference, legal-move scoring and the synchronous result copy. `inference_graph_capture_s` is the part of `evaluator_s` spent warming and capturing new batch shapes. The remaining `selfplay_s - evaluator_s` covers search, game bookkeeping and evaluator setup. `train_s` includes replay assembly and SGD.
+- `reference-004.pt` freezes the weights and a 16-position batch from iteration four so later training can change `latest.pt` without moving this baseline.
+
+To start over, choose a new directory. A fresh run refuses to replace an existing checkpoint. Use `--resume` with a different `--run` to branch an experiment. A resume keeps the model shape and RNG state. Explicit settings such as `--games`, `--batch-size`, `--simulations` and `--lr` override saved values.
+
+```powershell
+& $python -m azchess train --device cuda --run runs/new --iterations 1 --channels 128 --blocks 8 --games 16 --simulations 32 --batch-size 128
+& $python -m azchess train --help
+```
+
+## Setup on another machine
+
+Use Python 3.10+ and install a CUDA-enabled PyTorch build for the GPU using the [PyTorch installer](https://pytorch.org/get-started/locally/). Locally tested with Python 3.13, PyTorch 2.11.0+cu128, NumPy 2.2.4 and chess 1.11.2. The local virtual environment reuses the installed PyTorch and NumPy via system site packages. On a clean machine, run the following in a fresh virtual environment after installing PyTorch.
+
+```sh
+python -m pip install -e ".[test,native]"
+python build_native.py
+python -m pytest -q
+python -m azchess train --run runs/smoke --device cpu --channels 16 --blocks 1 --games 2 --simulations 2 --max-plies 8 --steps 2 --batch-size 4
+```
+
+The short CPU command exercises the pipeline. Its low ply cap produces mostly draw targets.
+
+The native build requires a C++20 compiler and Python development headers. Windows uses Visual Studio C++ Build Tools, Linux can use g++. Run `python build_native.py` again after changing the C++ sources. The extension stays local to the interpreter and OS. For Python-only use, omit the native extra and build step.
+
+## Search and throughput
+
+The `train`, `match` and `analyze` commands accept `--backend auto|cpp|python`. Auto selects C++ when built and otherwise uses Python. Explicit `cpp` reports a missing build. The search backend and CUDA Graphs are runtime choices and can change on resume.
+
+- `native/chess.hpp` computes bitboard attacks, legal moves, castling, promotions, en passant, repetition, draw states and observations. `native/search.cpp` implements PUCT selection, expansion, backup and subtree promotion. One batched NumPy callback per search round sends only the nonterminal leaves to the network. The code preserves the Python move order, tie breaks and NumPy noise stream.
+- Python samples real moves, tracks the game for logging and labels, stores replay and runs SGD. C++ supplies the root observation, promoted child's history frame and terminal flag. Python checks the result when a game ends or reaches the ply limit. The Python backend remains available for comparison.
+- `--cuda-graphs` enables FP32 GPU bitboard decoding and captured inference and training. The evaluator caches up to eight exact batch shapes. The first call for each shape pays for capture. Search consumes each output before the next replay. Inference queues action indices before the network runs and masks illegal moves outside the graph.
+- When training with graphs, each iteration uploads the packed replay window once. GPU memory use therefore grows with the replay size. NumPy still samples the same rows. The first three real updates warm up the training stream. Subsequent updates replay a forward/backward graph, check that the gradient norm is finite, then replay clipping and SGD. Short runs of up to three updates stay eager. Omit `--cuda-graphs` for CPU runs or eager training.
+- `--games` is the maximum inference batch size. A game stops contributing when it ends. `--batch-size` sets the SGD batch size. Keeping `--steps` at four times `--games` maintains the default updates per game. Larger groups mean less frequent network refreshes and faster replay turnover. They can change the learning curve.
+
+### Overlap CPU search and GPU inference
+
+For a 256-game training run, add `--overlap` to C++ search with CUDA Graphs. This is opt-in. The command below compares one iteration per mode in temporary directories, using identical starting weights and random generator states. It checks hashes for the game log, replay, trained weights, momentum and RNG states. Rebuild the C++ extension first if it predates the overlap option.
+
+```powershell
+& $python build_native.py
+& $python bench_search.py runs/fp32/latest.pt --device cuda --compare-overlap --train-games 256
+```
+
+With 192 or more games still active, the C++ loop divides independent trees into two groups. While CUDA evaluates one group's leaves, the CPU backs up results and selects leaves for the other. Each group owns a separate pinned host buffer and completion event. Before each game selects another leaf, search waits for its previous result. The number of simulations and ordering of root noise and move sampling are unchanged.
+
+Below 192 games the implementation keeps one batch because splitting smaller batches cost more on the local RTX 5080 than it saved. Both cases use the queued transfer buffers. Graphs round batch capacity up to a multiple of eight, mask padded actions and discard extra outputs. Different batch shapes can introduce small FP32 rounding differences, so exact game trajectories can vary with hardware or weights.
+
+In overlap mode, `second_lane_batches` counts submissions for the second group. `evaluator_s` counts time spent submitting and collecting results, including exposed waits. GPU work performed concurrently with tree search is already included in `selfplay_s`. Compare wall times for the same workload instead of adding GPU time to CPU time.
+
+On the RTX 5080, three trials per mode from iteration four gave these medians for 256 games, 32 simulations per move and 1,024 SGD updates. The middle row uses the same split and pinned buffers as overlap, with an immediate wait after each submission. This control isolates the contribution of running C++ search during GPU inference. All nine runs produced identical game records, replay, weights, momentum and RNG states. Timings include graph setup and exclude checkpoint and log I/O.
+
+| Scheduling | Self-play | Self-play plus training | Games/hour |
+|---|---:|---:|---:|
+| Original synchronous batches | 20.29 s | 24.48 s | 37,647 |
+| Split batches with immediate waits | 19.24 s | 23.44 s | 39,317 |
+| Split batches with overlap | 17.61 s | 21.90 s | 42,075 |
+
+### Compare search implementations
+
+Run a controlled comparison from the same checkpoint and game log. The optional `--train-games` phase writes each iteration to a temporary directory, sets deterministic cuDNN and checks the hashes of the games, replay, updated weights, momentum buffers and random generator states. Ordinary training leaves the cuDNN algorithm choice unchanged and can vary across runs.
+
+```powershell
+& $python bench_search.py runs/fp32/latest.pt --device cuda --cuda-graphs --batches 64 256 --repeats 3 --train-games 64
+```
+
+The first phase searches 256 positions from the log with 32 simulations each. It rotates the execution order and compares the legal actions, priors, visits and backed-up totals at every root. It includes constructing fresh trees from the recorded history. Full self-play reuses subtrees and includes the declining batch size as games end.
+
+### Local measurements without overlap
+
+On the RTX 5080 with the Ryzen 7 5800X and the iteration-four checkpoint, three rotated trials gave the following median search rates. The denominator is elapsed search time, including board operations and network evaluation. All three paths produced identical root actions, visits, priors and value totals.
+
+| Concurrent positions | Python | C++ | C++ with CUDA Graphs |
+|---:|---:|---:|---:|
+| 64 | 5,212 eval/s | 13,947 eval/s | 56,083 eval/s |
+| 256 | 6,492 eval/s | 32,822 eval/s | 74,616 eval/s |
+
+The full-iteration comparison used deterministic cuDNN, 32 simulations per move, 128 samples per SGD step and four steps per game. Each run resumed the same iteration-four checkpoint in a fresh directory. Times are medians of three trials per variant, including graph capture and excluding checkpoint and log I/O. One trial per variant included detailed profiling. The other two reversed execution order. Within each group size, the games, replay tensors, trained weights including BatchNorm state, optimizer momentum and random generator states matched exactly.
+
+| Games | Previous C++ and inference graphs | Current C++ and graphs | Previous games/hour | Current games/hour | Gain |
+|---:|---:|---:|---:|---:|---:|
+| 128 | 20.98 s | 14.36 s | 21,968 | 32,097 | 46% |
+| 256 | 38.10 s | 24.42 s | 24,186 | 37,735 | 56% |
+
+The 24.42-second iteration spent 12.79 s evaluating positions, 1.96 s warming and capturing 176 inference graphs, 5.48 s on search and game logic, and 4.19 s on replay and SGD. There were 1,322,612 evaluations across 8,193 batches averaging 161.4 positions. Peak PyTorch reservations reached 1,238 MiB. A separate CUDA-event benchmark on resident inputs of batch size 161 measured 1.28 ms for the eight residual blocks and 1.46 ms for a whole forward pass. These are medians of seven rotated trials with 64 graph replays per trial. They exclude host transfers and search.
+
+The next kernel experiment should target the 128-channel 3×3 convolutions. At batch size 161, a graph of the two convolutions alone took 0.130 ms, compared with 0.160 ms for a full residual block. These isolated times help identify expensive operations. Recheck any speedup in self-play with the same search budget and inputs.
+
+For throughput testing, use `--games 256 --steps 1024`. This run contributed 41,479 samples to the 50,000-position replay window. For training experiments, the 64-game command above refreshes the network more frequently and retains more previous iterations. No strength comparison between these settings has been run.
+
+## How a position becomes a training sample
+
+1. `azchess/chess_state.py` stores eight frames of bitboards. All frames use the current side's perspective, newest first. Ranks flip for Black. Each frame has 12 piece planes and two repetition planes. Seven scalar planes encode color, ply count divided by 512, castling rights and halfmove clock divided by 100. A FEN alone has no previous frames. Use `--moves` to supply history.
+2. `azchess/network.py` applies a 128-channel stem and eight residual blocks with two 3×3 convolutions each. The 2,574,138-parameter model emits 73 × 64 move logits and one tanh value for the side to move. The policy index is `plane * 64 + oriented_source_square`. There are 56 sliding planes, 8 knight planes and 9 underpromotion planes. The CLI runs the model in FP32, with TF32 disabled for matrix multiplication and convolution.
+3. `azchess/search.py` uses PUCT with an exploration coefficient of 1.5. One leaf per active game goes into a shared inference call each round. Only legal actions enter the softmax. Terminal positions bypass the model. Values change sign at each edge during backup.
+4. `azchess/selfplay.py` plays 16 games per iteration, retaining the chosen child's subtree. Every move gets 32 additional simulations. Root priors mix in 25% Dirichlet noise with alpha 0.3. Moves are sampled from visit proportions for the first 30 plies. Later moves maximize visits with random tie-breaking. Threefold repetition and 100 reversible plies are adjudicated on occurrence. Unfinished games at 256 plies are labeled draws and counted separately.
+5. `azchess/training.py` retains the newest 50,000 samples in host memory. Each sample has packed observations, legal action indices, normalized visits and a signed result. Each iteration trains 64 batches of 128 sampled with replacement. The loss is legal-move cross entropy plus value MSE. SGD uses momentum 0.9, learning rate 0.01, weight decay 0.0001 and gradient norm clipping at 5.
+
+## Measure inference and playing strength separately
+
+```powershell
+& $python -m azchess bench runs/fp32/reference-004.pt --device cuda --repeats 100
+& $python -m azchess bench runs/fp32/latest.pt --device cuda --batch-size 32 --save-reference runs/fp32/batch32.pt
+& $python -m azchess match runs/fp32/latest.pt runs/fp32/reference-004.pt --pairs 8 --simulations 32 --save-games runs/match.json
+```
+
+`bench` uses real replay positions. A saved reference includes the weights, packed inputs, legal moves, probabilities and values. Replaying it reports maximum absolute errors and top-move agreement. The first forward pass is timed separately. After 10 warmups, five trials alternate measurement order and report median per-batch wall time with CUDA synchronization at trial boundaries.
+
+- `forward_ms` times the model alone on resident input. `evaluator_ms` includes unpacking, transfers, the model, legal masking and returning CPU results. Both exclude tree traversal and move generation.
+- `evals_per_s` in the training log counts evaluated positions divided by total self-play time. Watch this number when investigating application-level improvements.
+- `match` runs a pair of games per seeded four-ply opening, swapping colors. It uses greedy visit selection, equal search budgets, no root noise and a fresh tree per move. The score is from the first checkpoint's perspective. Use different checkpoints and enough pairs to measure playing strength. A self-match checks the harness.
+
+## Move to Colab later
+
+Google lists the [G4 GPU as an RTX PRO 6000 Blackwell with 96 GB](https://docs.cloud.google.com/compute/docs/gpus/). Its [Colab FAQ](https://research.google.com/colaboratory/faq.html) restricts chess training on free managed runtimes without a positive compute balance. Use a permitted paid runtime with a positive balance. Check the actual GPU name printed by the notebook.
+
+1. The native bundle includes C++ source, tests, notebook, iteration-four checkpoint, training moves and frozen reference. To transfer newer training progress, build a new bundle with the command below. The script refuses to overwrite an existing archive.
+2. Put the desired archive at `My Drive/ai_chess/ai_chess.zip`. Open `colab.ipynb` in Colab and select G4 GPU.
+3. Run the cells to compile the native extension on Linux, benchmark the fixed positions and continue training. The notebook reads the bundled seed on the first run, then resumes from `My Drive/ai_chess/g4/latest.pt`. Choose a new run directory to switch seeds. The training cell uses 64 games and 256 SGD steps with FP32 CUDA Graphs.
+
+```powershell
+& $python bundle.py runs/fp32/latest.pt --reference runs/fp32/reference-004.pt --games-log runs/fp32/games.jsonl --output ai_chess_new.zip
+```
