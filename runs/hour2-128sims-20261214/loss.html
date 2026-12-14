@@ -1,0 +1,101 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Chess Zero • Second hour</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,#193249);font:13px var(--font-sans,system-ui);font-variant-numeric:tabular-nums}
+header,.flex,.series,.key,nav,.legend{display:flex;align-items:center;gap:8px}
+header,.flex{justify-content:space-between}
+header{margin:4px 0 7px;flex-wrap:wrap}
+strong{font-size:15px;letter-spacing:-.02em}
+small,.key,footer,.muted,label{font-size:12px;color:var(--muted-foreground,#617388)}
+nav{flex-wrap:wrap;margin:7px 0 10px;gap:4px}
+button{color:inherit;background:transparent;border:1px solid var(--border,#d4dde2);border-radius:calc(var(--radius,8px)*.8);padding:5px 10px;font:inherit;cursor:pointer}
+button[aria-pressed=true]{background:var(--secondary,#e1edf6);font-weight:550}
+button:focus-visible,#plots:focus-visible{outline:2px solid var(--ring,#3d76ae);outline-offset:1px}
+label{display:flex;align-items:center;gap:5px;margin-left:auto;cursor:pointer}
+input{margin:0;accent-color:var(--chart-1,#1b639a)}
+.legend{margin:4px 0 13px;gap:15px;flex-wrap:wrap}
+.key{gap:6px}
+.key:before{content:'';width:18px;border-top:2px solid currentColor}
+.key.raw:before{opacity:.55;border-width:1px}
+.key.ref:before{border-top:2px dashed var(--chart-5,#d07b37)}
+section{margin-bottom:9px}
+.flex{padding:0 2px 0 0}
+.series{gap:7px}
+.swatch{width:9px;height:9px;border-radius:50%;background:var(--ink)}
+b,.reading{font-size:13px;font-weight:600}
+svg{display:block;width:100%;height:145px;cursor:crosshair;touch-action:pan-y;overflow:visible}
+svg text{font:11px var(--font-sans,system-ui);fill:var(--muted-foreground,#617388)}
+.grid{stroke:var(--border,#d4dde2);stroke-width:1;stroke-dasharray:3 3}
+.trend,.refline{fill:none;stroke:var(--ink);stroke-linecap:round;stroke-linejoin:round;stroke-width:2.2}
+.thin{stroke-width:1.15;opacity:.5}
+.refline{stroke:var(--chart-5,#d07b37);stroke-dasharray:5 4;stroke-width:1.6}
+.marker{stroke:var(--muted-foreground,#617388);stroke-dasharray:3 3;opacity:.65}
+circle{fill:var(--ink);stroke:var(--background,#fff);stroke-width:1.4}
+footer{line-height:1.5;margin:1px 0 4px}
+@media(max-width:540px){.series small{display:none}.legend{gap:6px 12px}.key,label{font-size:11px}button{padding:5px 7px;font-size:12px}strong{font-size:14px}}
+</style></head>
+<body>
+<header><strong>Hour 2 · 60 minutes</strong><span id="step" class="muted"></span></header>
+<nav><button id="train" aria-pressed="true">Training loss</button><button id="fresh" aria-pressed="false">New positions</button><label><input id="zoom" type="checkbox">Skip first point</label></nav>
+<div class="legend"><span class="key raw">Each iteration</span><span class="key">5-iteration mean</span><span id="draw" class="key ref" style="display:none">Draw baseline</span></div>
+<div id="plots" role="group" tabindex="0" aria-label="Move the pointer or press arrow keys to inspect each iteration"></div>
+<footer>Elapsed minutes · Each plot has its own scale. Select an iteration with the pointer or arrow keys. <span id="about"></span></footer>
+<script>
+const data=[[188,51.356,4.1465416,0.1836618,3.80859375,2.55836439,0.54430175,0.51757812],[189,109.503,3.06453395,0.15919909,86.1328125,2.53765297,0.32144797,0.26953125],[190,166.403,2.93210149,0.16629931,90.8203125,2.5612154,0.42630562,0.32128906],[191,223.326,2.87471581,0.17642236,91.9921875,2.50149536,0.44868129,0.36914062],[192,277.66,2.83719921,0.17635104,94.04296875,2.51113701,0.35519069,0.32324219],[193,331.365,2.80765104,0.18936181,92.3828125,2.5870049,0.44430551,0.3984375],[194,384.506,2.7895031,0.19202182,93.359375,2.5466671,0.36532354,0.35058594],[195,441.526,2.76770735,0.18955803,94.7265625,2.46748066,0.41998291,0.41113281],[196,497.196,2.75435448,0.19812977,94.62890625,2.42677784,0.45246145,0.44238281],[197,554.448,2.73494577,0.19720657,94.43359375,2.35168362,0.37954628,0.38476562],[198,610.841,2.72153711,0.19705907,94.3359375,2.51911449,0.4290652,0.40234375],[199,665.678,2.71197653,0.2038058,96.58203125,2.52524567,0.36698887,0.40527344],[200,723.434,2.70870233,0.20820798,96.484375,2.51000953,0.38103786,0.39257812],[201,779.057,2.6828742,0.21510574,97.16796875,2.41138816,0.39135975,0.38574219],[202,834.918,2.68160439,0.21912073,97.0703125,2.4942019,0.34662542,0.3515625],[203,890.914,2.65344763,0.22014239,96.97265625,2.47242785,0.35447809,0.38769531],[204,944.741,2.6564889,0.22550204,97.265625,2.48347998,0.43079588,0.45507812],[205,1004.446,2.63152552,0.22288617,96.6796875,2.39417982,0.36220998,0.359375],[206,1057.804,2.62755442,0.22934961,97.94921875,2.55452681,0.34520596,0.43847656],[207,1113.531,2.61360359,0.22737688,97.55859375,2.35589409,0.34503984,0.44628906],[208,1172.284,2.58277035,0.2236006,97.65625,2.35422802,0.36771137,0.37402344],[209,1229.769,2.57623577,0.22457357,98.33984375,2.45206451,0.38235363,0.40136719],[210,1286.981,2.57156086,0.22702846,97.265625,2.4254365,0.39775425,0.44140625],[211,1344.93,2.57060862,0.22823453,98.53515625,2.40212631,0.39157057,0.40917969],[212,1400.579,2.55309296,0.22944129,98.73046875,2.38574433,0.37506419,0.41796875],[213,1459.616,2.54615974,0.22392483,98.4375,2.40470409,0.37573528,0.36328125],[214,1515.422,2.53808284,0.2251119,97.94921875,2.33292937,0.36830097,0.39550781],[215,1571.771,2.527071,0.22626133,97.94921875,2.33583522,0.40016064,0.44628906],[216,1628.047,2.51835489,0.23146535,98.4375,2.4010582,0.36700869,0.42773438],[217,1684.539,2.52531862,0.23120381,97.4609375,2.32762814,0.39097404,0.44628906],[218,1742.761,2.51372123,0.23338924,98.6328125,2.35386252,0.3637003,0.44042969],[219,1799.6,2.50952482,0.23643781,98.2421875,2.42352915,0.49852186,0.55761719],[220,1856.27,2.49655294,0.23832212,98.33984375,2.3673234,0.39971787,0.48339844],[221,1913.225,2.4939127,0.23900059,98.4375,2.33091521,0.41418168,0.51855469],[222,1967.791,2.49654055,0.23879158,98.046875,2.38016105,0.37821841,0.453125],[223,2024.929,2.50200653,0.23956934,98.4375,2.37826395,0.39523426,0.55371094],[224,2082.987,2.48226357,0.23757893,98.73046875,2.35560226,0.40274972,0.52441406],[225,2137.428,2.49387789,0.2453016,98.53515625,2.37992358,0.40141928,0.5625],[226,2195.093,2.48405337,0.24788842,98.14453125,2.33676577,0.4305712,0.55175781],[227,2251.167,2.48018837,0.24553661,99.12109375,2.3948462,0.48972398,0.56542969],[228,2310.856,2.4696486,0.24843259,99.21875,2.37684059,0.43512523,0.53710938],[229,2368.615,2.46685743,0.25443929,99.609375,2.35099459,0.47627556,0.60253906],[230,2427.662,2.45977449,0.25270694,98.33984375,2.23020077,0.40921205,0.5078125],[231,2486.102,2.45885825,0.25627699,97.94921875,2.32786798,0.4207162,0.5390625],[232,2542.829,2.4604845,0.25287732,98.33984375,2.35130072,0.41683131,0.54492188],[233,2604.121,2.44020295,0.26023334,98.828125,2.30324483,0.50495303,0.6796875],[234,2662.307,2.43556023,0.25305337,98.92578125,2.32406926,0.40503734,0.48535156],[235,2719.407,2.44218469,0.26219797,98.4375,2.3077426,0.47577536,0.59863281],[236,2776.569,2.42797709,0.26763895,99.31640625,2.42587376,0.49412233,0.64355469],[237,2836.959,2.41920567,0.26810139,99.31640625,2.26332402,0.4222714,0.55175781],[238,2900.024,2.41892385,0.26514333,99.21875,2.26053882,0.42034066,0.57519531],[239,2960.803,2.40272093,0.26984486,99.31640625,2.28575706,0.44558257,0.578125],[240,3023.222,2.39570284,0.26361233,98.53515625,2.23154807,0.42592293,0.49902344],[241,3082.599,2.39267063,0.27064025,98.92578125,2.30446672,0.51453882,0.57226562],[242,3143.911,2.38016462,0.26978293,98.4375,2.23046303,0.44829348,0.61914062],[243,3204.334,2.38268805,0.27526689,98.73046875,2.31872606,0.53011519,0.74511719],[244,3267.92,2.36251211,0.2649864,99.0234375,2.20019579,0.42471007,0.48925781],[245,3329.784,2.35614133,0.26767802,98.92578125,2.21320391,0.41215086,0.59863281],[246,3391.662,2.35454369,0.26882511,98.6328125,2.25471067,0.43196988,0.67089844],[247,3454.488,2.33157873,0.27069008,98.92578125,2.19096255,0.52643895,0.55371094],[248,3518.004,2.32366514,0.26594225,99.70703125,2.12942958,0.40480295,0.54003906],[249,3579.106,2.31992412,0.26761261,99.0234375,2.20951223,0.50979769,0.63671875],[250,3637.583,2.3121829,0.26973915,98.4375,2.22674704,0.47259343,0.68457031]], at=id=>document.getElementById(id), last=data.length-1, horizon=60;
+let mode=0,index=last,panels=[];
+const charts=[
+  [['Total loss','Policy + value', (d)=>d[2]+d[3],1],['Policy loss','All 4,672 outputs',d=>d[2],2],['Value loss','Mean squared error',d=>d[3],4]],
+  [['Legal first choice','Before the move filter',d=>d[4],2],['Legal move ranking','Legal-only cross-entropy',d=>d[5],1],['Value error','Model vs. always predicting a draw',d=>d[6],4]]];
+const left=47, right=10, topY=10, bottomY=119, width=()=>at('plots').getBoundingClientRect().width;
+function nice(x){let s=10**Math.floor(Math.log10(Math.max(1e-8,x)));return ([1,1.5,2,2.5,3,4,5,6,8,10].find(a=>a*s>=x)||10)*s}
+function render(){
+   const w=Math.max(222,width()),skip=Number(at('zoom').checked&&last>1),base=skip?Math.floor(data[1][1]/60):0;
+   const end=Math.max(horizon,data[last][1]/60),size=w-left-right;
+   function x(t){return left+(t-base)/(end-base)*size}
+   const xx=i=>x(data[i][1]/60),range=data.map((_,i)=>i).slice(skip);
+   index=Math.max(skip,index);
+   at('train').setAttribute('aria-pressed',mode===0);
+   at('fresh').setAttribute('aria-pressed',mode===1);
+   at('draw').style.display=mode?'flex':'none';
+   at('about').textContent=mode?'Each sample contains 1,024 new positions scored before training on them.':'The replay loss now includes illegal moves in the policy denominator.';
+   at('plots').replaceChildren();
+   panels=charts[mode].map(([title,unit,metric,ink],j)=>{
+     const pane=document.createElement('section'), vals=data.map(metric), pct=mode&&j===0, ref=mode&&j===2;
+     const m=vals.map((z,i)=>i<4?null:vals.slice(i-4,i+1).reduce((a,b)=>a+b)/5);
+     const plotted=vals.slice(skip).concat(ref?data.slice(skip).map(d=>d[7]):[]);
+     const lo=Math.min(...plotted),hi=Math.max(...plotted),gap=Math.max(.0005,hi-lo);
+     const step=nice(gap/3.6),a=Math.max(0,lo-gap*.12), b=hi+gap*.12;
+     const yy=v=>bottomY-(v-a)/(b-a)*(bottomY-topY);
+     const decimals=Math.max(0,Math.min(5,Math.ceil(-Math.log10(step))+Number(Math.abs(step*10**Math.ceil(-Math.log10(step))-Math.round(step*10**Math.ceil(-Math.log10(step))))>.001)));
+     let svg='<svg aria-hidden="true" viewBox="0 0 '+w+' 145">';
+     for(let v=Math.ceil((a-1e-8)/step)*step;v<=b+1e-8;v+=step){
+       let y=yy(v);
+       svg+='<line class="grid" x1="'+left+'" x2="'+(w-right)+'" y1="'+y+'" y2="'+y+'"/><text x="'+(left-6)+'" y="'+(y+3)+'" text-anchor="end">'+v.toFixed(decimals)+(pct?'%':'')+'</text>';
+     }
+     let tick=horizon<=10?2:horizon<=30?5:10;
+     if(size/tick<5&&horizon>=40)tick=15;
+     for(let v=Math.ceil(base/tick)*tick;v<=horizon;v+=tick){
+       const xp=x(v);
+       svg+='<line class="grid" x1="'+xp+'" y1="'+topY+'" x2="'+xp+'" y2="'+bottomY+'"/><text x="'+xp+'" y="136" text-anchor="middle">'+v+'</text>';
+     }
+     const line=(arr,cls,from)=>'<polyline class="'+cls+'" points="'+range.filter(i=>i>=from).map(i=>xx(i).toFixed(2)+','+yy(arr[i]).toFixed(2)).join(' ')+'"/>';
+     if(ref)svg+=line(data.map(d=>d[7]),'refline',skip);
+     svg+=line(vals,'trend thin',skip)+line(m,'trend',skip+4);
+     svg+='<line class="marker" y1="'+topY+'" y2="'+bottomY+'"/><circle r="3.8"/></svg>';
+     pane.style.setProperty('--ink','var(--chart-'+ink+','+({1:'#2162ac',2:'#087868',4:'#8548a3'})[ink]+')');
+     pane.innerHTML='<div class="flex"><div class="series"><span class="swatch"></span><b>'+title+'</b><small>'+unit+'</small></div><div class="reading"></div></div>'+svg;
+     at('plots').appendChild(pane);
+     const node=pane.querySelector('svg');
+     const pick=e=>{let p=e.clientX-node.getBoundingClientRect().left;index=range.reduce((i,k)=>Math.abs(xx(k)-p)<Math.abs(xx(i)-p)?k:i,skip); read()};
+     node.onpointermove=node.onpointerdown=pick;
+     return ()=>{let value=vals[index],x0=xx(index),y0=yy(value),pointer=pane.querySelector('.marker'),dot=pane.querySelector('circle');
+     pane.querySelector('.reading').textContent=(pct?value.toFixed(1)+'%':value.toFixed(4))+(ref?' / '+data[index][7].toFixed(4):'');
+     pointer.setAttribute('x1',x0);pointer.setAttribute('x2',x0);dot.setAttribute('cx',x0);dot.setAttribute('cy',y0)};
+   });
+   read();
+}
+function read(){let d=data[index],s=Math.round(d[1]);at('step').textContent='Iteration '+d[0]+' · '+Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';panels.forEach(fn=>fn())}
+at('train').onclick=()=>{mode=0;render()};at('fresh').onclick=()=>{mode=1;render()};at('zoom').onchange=render;
+at('plots').onkeydown=e=>{if(['ArrowLeft','ArrowRight','End','Home'].includes(e.key)){e.preventDefault();index=e.key==='Home'?0:e.key==='End'?last:index+(e.key==='ArrowRight'?1:-1);index=Math.max(Number(at('zoom').checked&&last>1),Math.min(index,last));read()}};
+window.onresize=render;render();
+</script></body></html>

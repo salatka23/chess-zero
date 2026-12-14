@@ -3,6 +3,7 @@
 import json
 import time
 from dataclasses import asdict, dataclass
+from itertools import count
 from pathlib import Path
 
 import numpy as np
@@ -21,12 +22,12 @@ _GRAPH_WARMUP = 3
 @dataclass(frozen=True)
 class TrainConfig:
     games: int = 16
-    simulations: int = 32
+    simulations: int = 128
     max_plies: int = 256
     sample_plies: int = 30
-    replay_size: int = 50_000
+    replay_size: int = 500_000
     batch_size: int = 128
-    steps: int = 64
+    steps: int = 16
     lr: float = 0.01
     seed: int = 42
 
@@ -87,9 +88,44 @@ class Replay:
         )
 
 
+def policy_cross_entropy(logits, actions, target):
+    """Full action-space softmax with sparse visit targets, padded with -1."""
+    # Illegal moves have zero target mass but still contribute to the denominator.
+    log_probs = F.log_softmax(logits, dim=1).gather(1, actions.clamp_min(0))
+    return -(target * log_probs.masked_fill(actions < 0, 0)).sum(dim=1).mean()
+
+
+@torch.inference_mode()
+def evaluate_fresh(model: ChessNet, samples: list[Sample], size: int, iteration: int) -> dict:
+    """Score newly played positions before learning, without consuming the self-play RNG."""
+    device = next(model.parameters()).device
+    picks = np.random.default_rng(32827 + iteration).choice(
+        len(samples), min(size, len(samples)), replace=False
+    )
+    batch = Replay.from_samples([samples[i] for i in picks])
+    actions = torch.as_tensor(batch.actions, device=device, dtype=torch.long)
+    target = torch.as_tensor(batch.policy, device=device)
+    results = torch.as_tensor(batch.values, device=device)
+    # NetworkEvaluator already set eval mode. Bound activation memory independently of sample size.
+    outputs = [
+        model(torch.from_numpy(unpack(chunk)).to(device))
+        for chunk in np.array_split(batch.states, (len(picks) + 127) // 128)
+    ]
+    logits, values = (torch.cat(items) for items in zip(*outputs, strict=True))
+    legal = (logits.argmax(dim=1, keepdim=True) == actions).any(dim=1)
+    return {
+        "positions": len(picks),
+        "raw_legal": int(legal.sum()),
+        "policy_loss": float(policy_cross_entropy(logits, actions, target)),
+        "legal_policy_loss": float(F.cross_entropy(legal_logits(logits, actions), target)),
+        "value_loss": float(F.mse_loss(values, results)),
+        "draw_mse": float(results.square().mean()),
+    }
+
+
 def _backward(model, x, actions, target, results):
     logits, values = model(x)
-    policy_loss = F.cross_entropy(legal_logits(logits, actions), target)
+    policy_loss = policy_cross_entropy(logits, actions, target)
     value_loss = F.mse_loss(values, results)
     (policy_loss + value_loss).backward()
     return torch.stack([policy_loss.detach(), value_loss.detach()])
@@ -214,7 +250,7 @@ def load_evaluator(path: Path, device: torch.device, *, cuda_graphs: bool = Fals
 
 def train(
     run: Path,
-    iterations: int,
+    iterations: int | None,
     device: torch.device,
     *,
     resume: Path | None = None,
@@ -222,8 +258,19 @@ def train(
     backend: str = "auto",
     cuda_graphs: bool = False,
     overlap: bool = False,
+    seconds: float | None = None,
+    checkpoint_every: int = 1,
+    eval_positions: int = 0,
     **settings,
 ) -> Path:
+    if (iterations is None) == (seconds is None):
+        raise ValueError("Choose either an iteration count or a duration.")
+    if iterations is not None and iterations <= 0:
+        raise ValueError("Iterations must be positive.")
+    if seconds is not None and not 0 < seconds < float("inf"):
+        raise ValueError("Duration must be finite and positive.")
+    if checkpoint_every < 1 or eval_positions < 0:
+        raise ValueError("Invalid checkpoint interval or evaluation sample size.")
     backend = resolve_backend(backend)
     if overlap and (backend != "cpp" or not cuda_graphs or device.type != "cuda"):
         raise ValueError("--overlap requires C++ search, --cuda-graphs and CUDA")
@@ -267,7 +314,8 @@ def train(
         ),
         flush=True,
     )
-    for iteration in range(start + 1, start + iterations + 1):
+    started = time.perf_counter()
+    for iteration in count(start + 1):
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
         before = time.perf_counter()
@@ -283,11 +331,21 @@ def train(
         )
         played = time.perf_counter()
         samples = [sample for game in games for sample in game.samples]
+        fresh = evaluate_fresh(model, samples, eval_positions, iteration) if eval_positions else None
+        learning = time.perf_counter()
         replay = Replay.from_samples(samples).append(replay, config.replay_size)
         losses = learn(model, optimizer, replay, config, rng, cuda_graphs=cuda_graphs)
         trained = time.perf_counter()
+        completed = iteration - start
+        last = completed == iterations if seconds is None else trained - started >= seconds
+        save = last or completed % checkpoint_every == 0
         metrics = {
             "iteration": iteration,
+            "elapsed_s": trained - started,
+            "checkpoint": save,
+            "policy_objective": "full",
+            "fresh": fresh,
+            "eval_fresh_s": learning - played,
             "backend": backend,
             "cuda_graphs": cuda_graphs,
             "overlap": overlap,
@@ -298,7 +356,7 @@ def train(
             "draws": sum(g.result == "1/2-1/2" for g in games),
             "ply_limit_draws": sum(g.reason == "ply_limit" for g in games),
             "selfplay_s": played - before,
-            "train_s": trained - played,
+            "train_s": trained - learning,
             "evaluations": evaluator.positions,
             "inference_batches": evaluator.calls,
             "second_lane_batches": evaluator.second_lane_calls,
@@ -307,7 +365,7 @@ def train(
             "inference_graph_capture_s": evaluator.graphs.capture_s if evaluator.graphs else 0.0,
             "evals_per_s": evaluator.positions / (played - before),
             "mean_inference_batch": evaluator.positions / evaluator.calls,
-            "train_samples_per_s": config.steps * config.batch_size / (trained - played),
+            "train_samples_per_s": config.steps * config.batch_size / (trained - learning),
             "peak_allocated_mib": torch.cuda.max_memory_allocated(device) / 2**20
             if device.type == "cuda"
             else None,
@@ -316,26 +374,30 @@ def train(
             else None,
             **losses,
         }
-        tmp = latest.with_suffix(".pt.tmp")
-        torch.save(
-            {
-                "format": 1,
-                "iteration": iteration,
-                "model_config": asdict(model.config),
-                "train_config": asdict(config),
-                "weights": model.state_dict(),
-                "optimizer": optimizer.state_dict(),
-                "replay": replay.tensors(),
-                "numpy_rng": rng.bit_generator.state,
-                "torch_rng": torch.get_rng_state(),
-            },
-            tmp,
-        )
-        tmp.replace(latest)
+        if save:
+            tmp = latest.with_suffix(".pt.tmp")
+            torch.save(
+                {
+                    "format": 1,
+                    "iteration": iteration,
+                    "policy_objective": "full",
+                    "model_config": asdict(model.config),
+                    "train_config": asdict(config),
+                    "weights": model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "replay": replay.tensors(),
+                    "numpy_rng": rng.bit_generator.state,
+                    "torch_rng": torch.get_rng_state(),
+                },
+                tmp,
+            )
+            tmp.replace(latest)
         with (run / "metrics.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(metrics) + "\n")
         with (run / "games.jsonl").open("a", encoding="utf-8") as log:
             for game in games:
                 log.write(json.dumps({"iteration": iteration, **game.record()}) + "\n")
         print(json.dumps(metrics), flush=True)
+        if last:
+            break
     return latest

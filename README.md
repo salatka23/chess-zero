@@ -17,9 +17,9 @@ git lfs pull
 
 Follow [Setup on another machine](#setup-on-another-machine) for the dependencies. The [iteration-four checkpoint](runs/hour-20261213-224941/before.pt) includes the optimizer, training replay and random number generator states.
 
-## One hour of training on the RTX 5080
+## First hour of training on the RTX 5080
 
-The [starting checkpoint](runs/hour-20261213-224941/before.pt) was already at iteration 4. The [one-hour checkpoint](runs/hour-20261213-224941/after-1h.pt) finished at iteration 187 and is also the version of `runs/fp32/latest.pt` shipped with this run. Both files can resume training. The 2,574,138-parameter model stayed in FP32.
+The [starting checkpoint](runs/hour-20261213-224941/before.pt) was already at iteration 4. The [one-hour checkpoint](runs/hour-20261213-224941/after-1h.pt) finished at iteration 187. This archive stays fixed when `runs/fp32/latest.pt` advances. Both files can resume training. The 2,574,138-parameter model stayed in FP32.
 
 The run finished its last iteration at 60 minutes and 9 seconds. It generated 46,848 games and 6,487,705 positions over 183 iterations. Each iteration used 256 games, 32 simulations per move, a 50,000-position replay buffer and 1,024 SGD updates with batches of 128. C++ search overlapped with CUDA Graph inference.
 
@@ -29,13 +29,31 @@ The run finished its last iteration at 60 minutes and 9 seconds. It generated 46
 python -m azchess match runs/hour-20261213-224941/after-1h.pt runs/hour-20261213-224941/before.pt --pairs 128 --simulations 32 --max-plies 256 --seed 123 --backend cpp --device cuda --cuda-graphs
 ```
 
-**Training loss.** Comparing the first and last ten iterations, mean total loss went from 2.925 to 2.350. Policy cross-entropy fell from 2.866 to 2.295 and value MSE went from 0.059 to 0.055. See [per-iteration losses](runs/hour-20261213-224941/loss.csv) and [full metrics](runs/hour-20261213-224941/metrics.jsonl).
+**Training loss.** This first run used cross-entropy over legal moves only. Comparing the first and last ten iterations, mean total loss went from 2.925 to 2.350. Policy cross-entropy fell from 2.866 to 2.295 and value MSE went from 0.059 to 0.055. See [per-iteration losses](runs/hour-20261213-224941/loss.csv) and [full metrics](runs/hour-20261213-224941/metrics.jsonl).
 
 ![Training loss over the hour](runs/hour-20261213-224941/loss.png)
 
 **Fresh positions.** A separate CPU evaluator sampled 1,024 positions from each of 30 newly played batches, starting at iteration 42. For each batch it scored the starting model and the model immediately before and after the learner trained on that batch. Before training on each batch, value MSE averaged 0.307, compared with 0.263 for always predicting a draw. After training on the batch, MSE averaged 0.018. This gap suggests overfitting. These samples come from changing self-play games, and positions in a game are correlated.
 
 The policy target is a distribution of search visits. Subtracting its entropy from cross-entropy gives the KL divergence from search to the network. On those same samples this averaged 0.991 nats for the starting model and 0.354 for the model that generated the games. See the [diagnostic plot](runs/hour-20261213-224941/fresh.png) and [sampled metrics](runs/hour-20261213-224941/fresh_eval.jsonl). To regenerate the plots, install Matplotlib and run `plot.py` and `plot_fresh.py` in the [run directory](runs/hour-20261213-224941/).
+
+## Second hour with full policy loss and deeper search
+
+The second hour resumed from iteration 187 with the existing optimizer, replay and RNG state. It used 128 simulations per move, 256 games and 256 SGD updates per iteration, batches of 128 and a 500,000-position replay buffer. The full policy loss now includes all 4,672 outputs. The two hours have different loss scales, search budgets and replay settings.
+
+The run ended at iteration 250 after 60 minutes and 38 seconds, including the last iteration. The 63 iterations generated 16,128 games, 2,281,883 training positions and 284,267,873 neural network evaluations. Training stayed in FP32. The desktop app loads this checkpoint through `runs/fp32/latest.pt`.
+
+The following command repeats the settings in a fresh directory.
+
+```sh
+python -m azchess train --resume runs/hour-20261213-224941/after-1h.pt --run runs/repeat --seconds 3600 --checkpoint-every 5 --device cuda --backend cpp --cuda-graphs --overlap --simulations 128 --games 256 --steps 256 --batch-size 128 --replay-size 500000 --eval-positions 1024
+```
+
+In the last ten iterations, value MSE averaged 0.468 on positions scored before training on them. Predicting a draw on those positions gave 0.611. The raw policy's top move was legal on 25,485 of the same 25,920 distinct observations from the first checkpoint match, up from 613 at iteration 187. Search still enforces legal moves.
+
+At 128 simulations per move for both models, iteration 250 scored 185 wins, 70 draws and 1 loss against iteration 187. Each model played both colors from the same 128 four-ply openings using seed 123. The 256-ply limit after the opening accounted for 31 of the draws. These results measure the combined changes and extra training against the previous model only.
+
+The local [run directory](runs/hour2-128sims-20261214/) contains the [before](runs/hour2-128sims-20261214/before.pt) and [after](runs/hour2-128sims-20261214/after-1h.pt) checkpoints, [loss curves](runs/hour2-128sims-20261214/loss.png), [fresh-position checks](runs/hour2-128sims-20261214/fresh.png), [CSV](runs/hour2-128sims-20261214/loss.csv), [match records](runs/hour2-128sims-20261214/match.json) and [legality results](runs/hour2-128sims-20261214/legality.json). Open `loss.html` locally for interactive curves.
 
 ## Play against the checkpoint
 
@@ -51,22 +69,25 @@ In PowerShell, from the project directory, use the existing virtual environment.
 
 ```powershell
 $python = ".\.venv\Scripts\python.exe"
-& $python -m azchess train --device cuda --backend cpp --cuda-graphs --resume runs/fp32/latest.pt --iterations 5 --games 64 --steps 256
+& $python -m azchess train --device cuda --backend cpp --cuda-graphs --overlap --resume runs/fp32/latest.pt --iterations 5 --games 256 --steps 256 --simulations 128 --replay-size 500000 --eval-positions 1024
 & $python -m azchess analyze runs/fp32/latest.pt --moves e2e4 e7e5 --simulations 128
 & $python -m pytest -q
 ```
 
-Each iteration adds a batch of games, performs SGD updates, then replaces `latest.pt` via a temporary file. The checkpoint holds the network including BatchNorm statistics, momentum buffers, replay, configuration, iteration, NumPy generator and PyTorch CPU RNG. Sampling uses NumPy. There are no stochastic CUDA layers. Resuming restores these states, though floating-point differences across devices can change search trajectories. Stopping mid-iteration leaves the last completed checkpoint.
+Each iteration plays a batch of games and performs SGD updates. By default each iteration replaces `latest.pt` via a temporary file. Use `--checkpoint-every N` to save less often. Metrics and games are still logged after every iteration, so a crash can leave logs ahead of the checkpoint. Resume in a fresh directory in this case. A timed run uses `--seconds 3600` in place of `--iterations`, finishes its current iteration and always saves at the end.
 
+The checkpoint holds the network including BatchNorm statistics, momentum buffers, replay, configuration, iteration, NumPy generator and PyTorch CPU RNG. Sampling uses NumPy. There are no stochastic CUDA layers. Resuming restores these states, though floating-point differences across devices can change search trajectories. Stopping mid-iteration leaves the last completed checkpoint.
+
+- `--eval-positions 1024` scores a separate random sample from the new games before SGD without advancing the training RNG. Under `fresh`, `raw_legal / positions` is the unmasked top-choice legality rate. `policy_loss` uses all outputs, while `legal_policy_loss` normalizes only the legal moves. Compare `value_loss` with `draw_mse`, the error from predicting zero on that same sample.
 - `games.jsonl` records each game's UCI moves, result and termination reason.
 - `metrics.jsonl` records search throughput, batch sizes, training losses, outcomes and GPU memory. `peak_allocated_mib` counts live tensor storage, while `peak_reserved_mib` includes PyTorch allocator reservations. Both exclude the CUDA context, driver and other applications.
 - `evaluator_s` is part of `selfplay_s`. It includes host transfers, network inference, legal-move scoring and the synchronous result copy. `inference_graph_capture_s` is the part of `evaluator_s` spent warming and capturing new batch shapes. The remaining `selfplay_s - evaluator_s` covers search, game bookkeeping and evaluator setup. `train_s` includes replay assembly and SGD.
 - `reference-004.pt` freezes the weights and a 16-position batch from iteration four so later training can change `latest.pt` without moving this baseline.
 
-To start over, choose a new directory. A fresh run refuses to replace an existing checkpoint. Use `--resume` with a different `--run` to branch an experiment. A resume keeps the model shape and RNG state. Explicit settings such as `--games`, `--batch-size`, `--simulations` and `--lr` override saved values.
+To start over, choose a new directory. A fresh run refuses to replace an existing checkpoint. Use `--resume` with a different `--run` to branch an experiment. A resume keeps the model shape and RNG state. Older checkpoints retain their saved replay and update counts unless overridden. All training now uses full policy cross-entropy, including when continuing a legal-only checkpoint. Explicit settings such as `--games`, `--batch-size`, `--simulations` and `--lr` override saved values.
 
 ```powershell
-& $python -m azchess train --device cuda --run runs/new --iterations 1 --channels 128 --blocks 8 --games 16 --simulations 32 --batch-size 128
+& $python -m azchess train --device cuda --run runs/new --iterations 1 --channels 128 --blocks 8 --games 16 --simulations 128 --batch-size 128
 & $python -m azchess train --help
 ```
 
@@ -93,7 +114,7 @@ The `train`, `match` and `analyze` commands accept `--backend auto|cpp|python`. 
 - Python samples real moves, tracks the game for logging and labels, stores replay and runs SGD. C++ supplies the root observation, promoted child's history frame and terminal flag. Python checks the result when a game ends or reaches the ply limit. The Python backend remains available for comparison.
 - `--cuda-graphs` enables FP32 GPU bitboard decoding and captured inference and training. The evaluator caches up to eight exact batch shapes. The first call for each shape pays for capture. Search consumes each output before the next replay. Inference queues action indices before the network runs and masks illegal moves outside the graph.
 - When training with graphs, each iteration uploads the packed replay window once. GPU memory use therefore grows with the replay size. NumPy still samples the same rows. The first three real updates warm up the training stream. Subsequent updates replay a forward/backward graph, check that the gradient norm is finite, then replay clipping and SGD. Short runs of up to three updates stay eager. Omit `--cuda-graphs` for CPU runs or eager training.
-- `--games` is the maximum inference batch size. A game stops contributing when it ends. `--batch-size` sets the SGD batch size. Keeping `--steps` at four times `--games` maintains the default updates per game. Larger groups mean less frequent network refreshes and faster replay turnover. They can change the learning curve.
+- `--games` is the maximum inference batch size. A game stops contributing when it ends. `--batch-size` sets the SGD batch size. Set `--steps` equal to `--games` for one optimizer update per game. Larger groups mean less frequent network refreshes and faster replay turnover. They can change the learning curve.
 
 ### Overlap CPU search and GPU inference
 
@@ -148,15 +169,15 @@ The 24.42-second iteration spent 12.79 s evaluating positions, 1.96 s warming an
 
 The next kernel experiment should target the 128-channel 3×3 convolutions. At batch size 161, a graph of the two convolutions alone took 0.130 ms, compared with 0.160 ms for a full residual block. These isolated times help identify expensive operations. Recheck any speedup in self-play with the same search budget and inputs.
 
-For throughput testing, use `--games 256 --steps 1024`. This run contributed 41,479 samples to the 50,000-position replay window. For training experiments, the 64-game command above refreshes the network more frequently and retains more previous iterations. No strength comparison between these settings has been run.
+The historical throughput test used `--games 256 --steps 1024 --simulations 32`. It contributed 41,479 samples to a 50,000-position replay window. The benchmark script keeps four updates per game for historical comparisons.
 
 ## How a position becomes a training sample
 
 1. `azchess/chess_state.py` stores eight frames of bitboards. All frames use the current side's perspective, newest first. Ranks flip for Black. Each frame has 12 piece planes and two repetition planes. Seven scalar planes encode color, ply count divided by 512, castling rights and halfmove clock divided by 100. A FEN alone has no previous frames. Use `--moves` to supply history.
 2. `azchess/network.py` applies a 128-channel stem and eight residual blocks with two 3×3 convolutions each. The 2,574,138-parameter model emits 73 × 64 move logits and one tanh value for the side to move. The policy index is `plane * 64 + oriented_source_square`. There are 56 sliding planes, 8 knight planes and 9 underpromotion planes. The CLI runs the model in FP32, with TF32 disabled for matrix multiplication and convolution.
 3. `azchess/search.py` uses PUCT with an exploration coefficient of 1.5. One leaf per active game goes into a shared inference call each round. Only legal actions enter the softmax. Terminal positions bypass the model. Values change sign at each edge during backup.
-4. `azchess/selfplay.py` plays 16 games per iteration, retaining the chosen child's subtree. Every move gets 32 additional simulations. Root priors mix in 25% Dirichlet noise with alpha 0.3. Moves are sampled from visit proportions for the first 30 plies. Later moves maximize visits with random tie-breaking. Threefold repetition and 100 reversible plies are adjudicated on occurrence. Unfinished games at 256 plies are labeled draws and counted separately.
-5. `azchess/training.py` retains the newest 50,000 samples in host memory. Each sample has packed observations, legal action indices, normalized visits and a signed result. Each iteration trains 64 batches of 128 sampled with replacement. The loss is legal-move cross entropy plus value MSE. SGD uses momentum 0.9, learning rate 0.01, weight decay 0.0001 and gradient norm clipping at 5.
+4. `azchess/selfplay.py` plays 16 games per iteration, retaining the chosen child's subtree. The new training default is 128 additional simulations per move. Root priors mix in 25% Dirichlet noise with alpha 0.3. Moves are sampled from visit proportions for the first 30 plies. Later moves maximize visits with random tie-breaking. Threefold repetition and 100 reversible plies are adjudicated on occurrence. Unfinished games at 256 plies are labeled draws and counted separately.
+5. `azchess/training.py` retains up to 500,000 recent positions in host memory by default. Each sample has packed observations, legal action indices, normalized visits and a signed result. By default each iteration trains 16 batches of 128 sampled with replacement. Policy cross-entropy normalizes all 4,672 logits before gathering the visited moves. This gives illegal actions a zero target and a gradient that suppresses their probability. Search still normalizes only legal moves. Training adds the policy loss to value MSE. SGD uses momentum 0.9, learning rate 0.01, weight decay 0.0001 and gradient norm clipping at 5.
 
 ## Measure inference and playing strength separately
 
@@ -178,7 +199,7 @@ Google lists the [G4 GPU as an RTX PRO 6000 Blackwell with 96 GB](https://docs.c
 
 1. The native bundle includes C++ source, tests, notebook, iteration-four checkpoint, training moves and frozen reference. To transfer newer training progress, build a new bundle with the command below. The script refuses to overwrite an existing archive.
 2. Put the desired archive at `My Drive/ai_chess/ai_chess.zip`. Open `colab.ipynb` in Colab and select G4 GPU.
-3. Run the cells to compile the native extension on Linux, benchmark the fixed positions and continue training. The notebook reads the bundled seed on the first run, then resumes from `My Drive/ai_chess/g4/latest.pt`. Choose a new run directory to switch seeds. The training cell uses 64 games and 256 SGD steps with FP32 CUDA Graphs.
+3. Run the cells to compile the native extension on Linux, benchmark the fixed positions and continue training. The notebook reads the bundled seed on the first run, then resumes from `My Drive/ai_chess/g4/latest.pt`. Choose a new run directory to switch seeds. The training cell uses 64 games, 128 simulations per move and 64 SGD steps with FP32 CUDA Graphs.
 
 ```powershell
 & $python bundle.py runs/fp32/latest.pt --reference runs/fp32/reference-004.pt --games-log runs/fp32/games.jsonl --output ai_chess_new.zip

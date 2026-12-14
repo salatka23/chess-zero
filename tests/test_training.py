@@ -8,7 +8,15 @@ from azchess.benchmark import benchmark
 from azchess.chess_state import ACTIONS, PLANES, unpack
 from azchess.network import ChessNet, ModelConfig, configure_device
 from azchess.search import NetworkEvaluator, legal_logits
-from azchess.training import Replay, TrainConfig, learn, load_checkpoint, restore_model, train
+from azchess.training import (
+    Replay,
+    TrainConfig,
+    learn,
+    load_checkpoint,
+    policy_cross_entropy,
+    restore_model,
+    train,
+)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -19,7 +27,7 @@ def limit_threads():
     torch.set_num_threads(current)
 
 
-def test_legal_loss_ignores_padding_and_illegal_logits():
+def test_search_mask_excludes_padding_and_illegal_logits():
     logits = torch.tensor([[2.0, 1000.0, 2.0]], requires_grad=True)
     legal = torch.tensor([[0, 2, -1]])
     masked = legal_logits(logits, legal)
@@ -27,6 +35,53 @@ def test_legal_loss_ignores_padding_and_illegal_logits():
     assert loss.item() == pytest.approx(np.log(2))
     loss.backward()
     torch.testing.assert_close(logits.grad, torch.tensor([[-0.25, 0.0, 0.25]]))
+
+
+def test_sparse_visits_match_full_policy_loss_and_gradients():
+    logits = torch.tensor([[2.0, 4.0, 2.0], [1.0, 3.0, -2.0]], requires_grad=True)
+    actions = torch.tensor([[0, 2, -1], [1, -1, -1]])
+    target = torch.tensor([[0.75, 0.25, 0.0], [1.0, 0.0, 0.0]])
+    dense = torch.tensor([[0.75, 0.0, 0.25], [0.0, 1.0, 0.0]])
+    loss = policy_cross_entropy(logits, actions, target)
+    reference = torch.nn.functional.cross_entropy(logits, dense)
+    torch.testing.assert_close(loss, reference)
+    actual = torch.autograd.grad(loss, logits)[0]
+    torch.testing.assert_close(actual, torch.autograd.grad(reference, logits)[0])
+    assert actual[0, 1] > 0 and actual[1, 0] > 0
+
+
+def test_timed_training_saves_final_and_fresh_evaluation_preserves_rng(tmp_path):
+    settings = {
+        "model_config": ModelConfig(8, 1),
+        "games": 3,
+        "simulations": 2,
+        "max_plies": 6,
+        "batch_size": 4,
+        "steps": 2,
+        "seed": 7,
+        "backend": "python",
+    }
+    device = torch.device("cpu")
+    timed = train(
+        tmp_path / "timed",
+        None,
+        device,
+        seconds=1e-8,
+        checkpoint_every=10,
+        eval_positions=10,
+        **settings,
+    )
+    ref = train(tmp_path / "ref", 1, device, **settings)
+    a, b = load_checkpoint(timed), load_checkpoint(ref)
+    assert a["iteration"] == 1 and a["policy_objective"] == "full"
+    assert a["numpy_rng"] == b["numpy_rng"]
+    for key in ("weights", "replay", "optimizer", "torch_rng"):
+        torch.testing.assert_close(a[key], b[key], rtol=0, atol=0)
+    row = json.loads((timed.parent / "metrics.jsonl").read_text())
+    assert row["checkpoint"] and row["elapsed_s"] > 0
+    fresh = row["fresh"]
+    assert 0 <= fresh["raw_legal"] <= fresh["positions"] == 10
+    assert fresh["policy_loss"] > fresh["legal_policy_loss"]
 
 
 @pytest.mark.parametrize("name", ["cpu", "cuda"])
@@ -43,6 +98,34 @@ def test_fp32_network(name):
     assert values.shape == (4,) and values.abs().max() <= 1
     (logits.square().mean() + values.square().mean()).backward()
     assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in model.parameters())
+
+
+def test_periodic_saves_keep_all_metrics_and_final_partial_interval(tmp_path):
+    latest = train(
+        tmp_path,
+        3,
+        torch.device("cpu"),
+        model_config=ModelConfig(8, 1),
+        games=2,
+        simulations=2,
+        max_plies=6,
+        batch_size=4,
+        steps=1,
+        checkpoint_every=2,
+        backend="python",
+    )
+    rows = [json.loads(r) for r in (tmp_path / "metrics.jsonl").read_text().splitlines()]
+    assert [r["checkpoint"] for r in rows] == [False, True, True]
+    assert len((tmp_path / "games.jsonl").read_text().splitlines()) == 6
+    assert load_checkpoint(latest)["iteration"] == 3
+
+
+@pytest.mark.parametrize(
+    ("iterations", "seconds"), [(None, None), (1, 1), (0, None), (None, float("nan"))]
+)
+def test_invalid_training_budget(tmp_path, iterations, seconds):
+    with pytest.raises(ValueError):
+        train(tmp_path, iterations, torch.device("cpu"), seconds=seconds)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")

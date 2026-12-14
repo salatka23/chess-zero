@@ -47,8 +47,16 @@ def main():
     training.add_argument(
         "--overlap", action="store_true", help="overlap C++ self-play and CUDA Graph inference"
     )
+    budget = training.add_mutually_exclusive_group()
+    budget.add_argument("--iterations", type=positive, help="additional iterations (default 1)")
+    budget.add_argument(
+        "--seconds", type=positive, help="finish the iteration in progress after this many seconds"
+    )
     training.add_argument(
-        "--iterations", type=positive, default=1, help="additional iterations (default 1)"
+        "--checkpoint-every", type=positive, default=1, help="save every N iterations and at completion"
+    )
+    training.add_argument(
+        "--eval-positions", type=nonnegative, default=0, help="score N new positions before each update"
     )
     for option in (*fields(ModelConfig), *fields(TrainConfig)):
         kind = {"sample_plies": nonnegative, "seed": nonnegative, "lr": learning_rate}.get(
@@ -100,8 +108,11 @@ def main():
             parser.error("--resume inherits --channels, --blocks and --seed")
         latest = train(
             run,
-            args.iterations,
+            None if args.seconds else args.iterations or 1,
             device,
+            seconds=args.seconds,
+            checkpoint_every=args.checkpoint_every,
+            eval_positions=args.eval_positions,
             resume=args.resume,
             backend=args.backend,
             cuda_graphs=args.cuda_graphs,
