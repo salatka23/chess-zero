@@ -1,0 +1,56 @@
+{
+  "start_iteration": 250,
+  "end_iteration": 308,
+  "elapsed_s": 3614.960113999994,
+  "iterations": 58,
+  "games": 14848,
+  "steps": 14848,
+  "replay": 500000,
+  "compare_window": 10,
+  "first": {
+    "policy_loss": 2.286003565788269,
+    "value_loss": 0.27555614411830903,
+    "total_loss": 2.561559709906578,
+    "fresh_value": 0.47252248227596283,
+    "draw_mse": 0.64609375,
+    "raw_legal_pct": 98.896484375,
+    "fresh_policy": 2.2051698684692385,
+    "fresh_legal_policy": 2.15345504283905
+  },
+  "last": {
+    "policy_loss": 2.199641489982605,
+    "value_loss": 0.29883499145507814,
+    "total_loss": 2.498476481437683,
+    "fresh_value": 0.516305434703827,
+    "draw_mse": 0.7603515625,
+    "raw_legal_pct": 99.267578125,
+    "fresh_policy": 2.130184054374695,
+    "fresh_legal_policy": 2.091822624206543
+  },
+  "all": {
+    "policy_loss": 2.246382347468672,
+    "value_loss": 0.2936156376682479,
+    "total_loss": 2.53999798513692,
+    "fresh_value": 0.5054267516423916,
+    "draw_mse": 0.7065092941810345,
+    "raw_legal_pct": 99.169921875,
+    "fresh_policy": 2.1989337616953355,
+    "fresh_legal_policy": 2.1546808604536385
+  },
+  "latest": {
+    "policy_loss": 2.1810474395751953,
+    "value_loss": 0.30279672145843506,
+    "total_loss": 2.4838441610336304,
+    "fresh_value": 0.5577065944671631,
+    "draw_mse": 0.7099609375,
+    "raw_legal_pct": 99.12109375,
+    "fresh_policy": 2.0882420539855957,
+    "fresh_legal_policy": 2.0520355701446533
+  },
+  "positions": 2264305,
+  "evaluations": 281221422,
+  "white_wins": 5803,
+  "black_wins": 5602,
+  "draws": 3443,
+  "ply_limit_draws": 762
+}

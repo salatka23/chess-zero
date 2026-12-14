@@ -1,0 +1,101 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Chess Zero • Third hour</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,#193249);font:13px var(--font-sans,system-ui);font-variant-numeric:tabular-nums}
+header,.flex,.series,.key,nav,.legend{display:flex;align-items:center;gap:8px}
+header,.flex{justify-content:space-between}
+header{margin:4px 0 7px;flex-wrap:wrap}
+strong{font-size:15px;letter-spacing:-.02em}
+small,.key,footer,.muted,label{font-size:12px;color:var(--muted-foreground,#617388)}
+nav{flex-wrap:wrap;margin:7px 0 10px;gap:4px}
+button{color:inherit;background:transparent;border:1px solid var(--border,#d4dde2);border-radius:calc(var(--radius,8px)*.8);padding:5px 10px;font:inherit;cursor:pointer}
+button[aria-pressed=true]{background:var(--secondary,#e1edf6);font-weight:550}
+button:focus-visible,#plots:focus-visible{outline:2px solid var(--ring,#3d76ae);outline-offset:1px}
+label{display:flex;align-items:center;gap:5px;margin-left:auto;cursor:pointer}
+input{margin:0;accent-color:var(--chart-1,#1b639a)}
+.legend{margin:4px 0 13px;gap:15px;flex-wrap:wrap}
+.key{gap:6px}
+.key:before{content:'';width:18px;border-top:2px solid currentColor}
+.key.raw:before{opacity:.55;border-width:1px}
+.key.ref:before{border-top:2px dashed var(--chart-5,#d07b37)}
+section{margin-bottom:9px}
+.flex{padding:0 2px 0 0}
+.series{gap:7px}
+.swatch{width:9px;height:9px;border-radius:50%;background:var(--ink)}
+b,.reading{font-size:13px;font-weight:600}
+svg{display:block;width:100%;height:145px;cursor:crosshair;touch-action:pan-y;overflow:visible}
+svg text{font:11px var(--font-sans,system-ui);fill:var(--muted-foreground,#617388)}
+.grid{stroke:var(--border,#d4dde2);stroke-width:1;stroke-dasharray:3 3}
+.trend,.refline{fill:none;stroke:var(--ink);stroke-linecap:round;stroke-linejoin:round;stroke-width:2.2}
+.thin{stroke-width:1.15;opacity:.5}
+.refline{stroke:var(--chart-5,#d07b37);stroke-dasharray:5 4;stroke-width:1.6}
+.marker{stroke:var(--muted-foreground,#617388);stroke-dasharray:3 3;opacity:.65}
+circle{fill:var(--ink);stroke:var(--background,#fff);stroke-width:1.4}
+footer{line-height:1.5;margin:1px 0 4px}
+@media(max-width:540px){.series small{display:none}.legend{gap:6px 12px}.key,label{font-size:11px}button{padding:5px 7px;font-size:12px}strong{font-size:14px}}
+</style></head>
+<body>
+<header><strong>Hour 3 · 60 minutes</strong><span id="step" class="muted"></span></header>
+<nav><button id="train" aria-pressed="true">Training loss</button><button id="fresh" aria-pressed="false">New positions</button><label><input id="zoom" type="checkbox">Skip first point</label></nav>
+<div class="legend"><span class="key raw">Each iteration</span><span class="key">5-iteration mean</span><span id="draw" class="key ref" style="display:none">Draw baseline</span></div>
+<div id="plots" role="group" tabindex="0" aria-label="Move the pointer or press arrow keys to inspect each iteration"></div>
+<footer>Elapsed minutes · Each plot has its own scale. Select an iteration with the pointer or arrow keys. <span id="about"></span></footer>
+<script>
+const data=[[251,61.794,2.31328702,0.2694034,98.53515625,2.16852832,0.47723395,0.68261719],[252,127.451,2.30531859,0.27005756,98.2421875,2.17812681,0.47859031,0.58105469],[253,193.815,2.29352188,0.27092037,98.53515625,2.13576174,0.46291429,0.60546875],[254,255.966,2.28849888,0.27355689,99.31640625,2.15108252,0.4776926,0.65136719],[255,318.809,2.29140878,0.27358469,99.4140625,2.16195011,0.47098607,0.67382812],[256,384.286,2.27370715,0.28119558,99.4140625,2.14720345,0.47189906,0.66503906],[257,448.081,2.27443004,0.27499977,99.12109375,2.15080357,0.45752162,0.59960938],[258,510.691,2.27690363,0.28262934,98.73046875,2.13979101,0.46991634,0.64257812],[259,571.418,2.27671528,0.27867824,99.12109375,2.19720173,0.48804617,0.68261719],[260,635.853,2.26624441,0.28053561,98.53515625,2.10410118,0.47042441,0.67675781],[261,699.053,2.27409458,0.28608373,99.0234375,2.18961906,0.48534754,0.62109375],[262,761.603,2.26473689,0.28269905,98.92578125,2.21378684,0.4479062,0.58398438],[263,822.609,2.26766109,0.27893803,99.31640625,2.18797064,0.43559441,0.57324219],[264,886.039,2.26684856,0.27617806,98.73046875,2.19482517,0.51332027,0.67089844],[265,949.405,2.25749826,0.27616581,98.92578125,2.12844181,0.45592847,0.59375],[266,1010.369,2.2638588,0.27966705,98.92578125,2.19219208,0.52885652,0.66503906],[267,1068.936,2.2553556,0.28763333,98.828125,2.22657657,0.52247041,0.73144531],[268,1128.982,2.26823568,0.28304738,98.73046875,2.24421167,0.51883495,0.74804688],[269,1192.844,2.26231289,0.28191966,99.4140625,2.14678812,0.49543151,0.68261719],[270,1253.373,2.26118183,0.28779536,99.51171875,2.19476628,0.51536328,0.69140625],[271,1315.662,2.25749946,0.28745347,98.6328125,2.2028172,0.52395004,0.71679688],[272,1378.004,2.26386428,0.29096013,99.51171875,2.14932919,0.50296414,0.68359375],[273,1441.935,2.26133561,0.28985763,99.51171875,2.19513607,0.5247876,0.55859375],[274,1502.242,2.25626922,0.29453707,99.609375,2.18230152,0.50578284,0.79980469],[275,1565.577,2.25818539,0.29954851,99.51171875,2.17163515,0.55517727,0.67871094],[276,1629.039,2.25761986,0.29654366,99.0234375,2.21731806,0.47893944,0.6484375],[277,1687.504,2.27045655,0.30239284,99.12109375,2.24136734,0.53908306,0.78710938],[278,1750.484,2.25333571,0.29917341,99.4140625,2.12875009,0.49958444,0.71386719],[279,1811.15,2.26761293,0.29931191,99.12109375,2.15615082,0.57400829,0.72753906],[280,1868.576,2.25408411,0.29363066,99.4140625,2.1723547,0.50986028,0.83300781],[281,1930.582,2.25334454,0.30036736,99.21875,2.16115236,0.51768875,0.78808594],[282,1992.73,2.25334215,0.29664916,98.73046875,2.12365866,0.48570207,0.65917969],[283,2053.461,2.25242805,0.29865086,99.31640625,2.0734849,0.49964777,0.71191406],[284,2112.052,2.24082518,0.3028596,99.609375,2.16320944,0.49484327,0.734375],[285,2174.212,2.24466705,0.30021533,99.51171875,2.15205908,0.5286231,0.75195312],[286,2234.109,2.24888897,0.30971491,99.4140625,2.2208724,0.58918345,0.76074219],[287,2293.968,2.23928308,0.30853492,99.4140625,2.2427299,0.54440224,0.73144531],[288,2356.479,2.2445066,0.31010363,99.12109375,2.15475035,0.56135631,0.71875],[289,2420.456,2.23550868,0.30891657,98.828125,2.09729838,0.50614542,0.75390625],[290,2484.398,2.23648643,0.31033522,99.31640625,2.18770456,0.52133572,0.70605469],[291,2546.784,2.22949672,0.30626416,99.12109375,2.20975304,0.50822914,0.69726562],[292,2609.233,2.23090601,0.31116685,99.4140625,2.2060051,0.53271282,0.68652344],[293,2673.71,2.21537256,0.31348515,99.4140625,2.1191473,0.50382602,0.72363281],[294,2735.134,2.20619965,0.31076932,99.51171875,2.08902502,0.47800508,0.72460938],[295,2796.558,2.21447325,0.31239545,98.73046875,2.13606286,0.54491097,0.6796875],[296,2858.71,2.21229124,0.3057059,99.4140625,2.19633365,0.52700782,0.80175781],[297,2920.842,2.21405792,0.30485827,99.4140625,2.20957899,0.51945436,0.80859375],[298,2985.423,2.2196002,0.30126622,99.51171875,2.03954887,0.43020716,0.765625],[299,3049.037,2.20660114,0.29730129,98.6328125,2.12918282,0.55143273,0.7734375],[300,3110.736,2.21475887,0.30192369,99.21875,2.06352687,0.52194905,0.77636719],[301,3173.806,2.20409584,0.29726622,99.21875,2.1311357,0.50293845,0.74804688],[302,3235.417,2.20152831,0.30104572,99.8046875,2.18269157,0.58380342,0.77734375],[303,3295.287,2.20693326,0.29555148,99.21875,2.11262846,0.44244373,0.76074219],[304,3357.011,2.20039725,0.29486573,99.12109375,2.0848341,0.50088108,0.74609375],[305,3421.839,2.19668889,0.30245781,99.609375,2.0637393,0.50272435,0.74316406],[306,3486.165,2.19411159,0.29489565,99.21875,2.07162356,0.54738718,0.8203125],[307,3550.58,2.1902523,0.30024561,99.51171875,2.02682829,0.45178777,0.74804688],[308,3614.96,2.18104744,0.30279672,99.12109375,2.05203557,0.55770659,0.70996094]], at=id=>document.getElementById(id), last=data.length-1, horizon=60;
+let mode=0,index=last,panels=[];
+const charts=[
+  [['Total loss','Policy + value', (d)=>d[2]+d[3],1],['Policy loss','All 4,672 outputs',d=>d[2],2],['Value loss','Mean squared error',d=>d[3],4]],
+  [['Legal first choice','Before the move filter',d=>d[4],2],['Legal move ranking','Legal-only cross-entropy',d=>d[5],1],['Value error','Model vs. always predicting a draw',d=>d[6],4]]];
+const left=47, right=10, topY=10, bottomY=119, width=()=>at('plots').getBoundingClientRect().width;
+function nice(x){let s=10**Math.floor(Math.log10(Math.max(1e-8,x)));return ([1,1.5,2,2.5,3,4,5,6,8,10].find(a=>a*s>=x)||10)*s}
+function render(){
+   const w=Math.max(222,width()),skip=Number(at('zoom').checked&&last>1),base=skip?Math.floor(data[1][1]/60):0;
+   const end=Math.max(horizon,data[last][1]/60),size=w-left-right;
+   function x(t){return left+(t-base)/(end-base)*size}
+   const xx=i=>x(data[i][1]/60),range=data.map((_,i)=>i).slice(skip);
+   index=Math.max(skip,index);
+   at('train').setAttribute('aria-pressed',mode===0);
+   at('fresh').setAttribute('aria-pressed',mode===1);
+   at('draw').style.display=mode?'flex':'none';
+   at('about').textContent=mode?'Each sample contains 1,024 new positions scored before training on them.':'The replay loss now includes illegal moves in the policy denominator.';
+   at('plots').replaceChildren();
+   panels=charts[mode].map(([title,unit,metric,ink],j)=>{
+     const pane=document.createElement('section'), vals=data.map(metric), pct=mode&&j===0, ref=mode&&j===2;
+     const m=vals.map((z,i)=>i<4?null:vals.slice(i-4,i+1).reduce((a,b)=>a+b)/5);
+     const plotted=vals.slice(skip).concat(ref?data.slice(skip).map(d=>d[7]):[]);
+     const lo=Math.min(...plotted),hi=Math.max(...plotted),gap=Math.max(.0005,hi-lo);
+     const step=nice(gap/3.6),a=Math.max(0,lo-gap*.12), b=hi+gap*.12;
+     const yy=v=>bottomY-(v-a)/(b-a)*(bottomY-topY);
+     const decimals=Math.max(0,Math.min(5,Math.ceil(-Math.log10(step))+Number(Math.abs(step*10**Math.ceil(-Math.log10(step))-Math.round(step*10**Math.ceil(-Math.log10(step))))>.001)));
+     let svg='<svg aria-hidden="true" viewBox="0 0 '+w+' 145">';
+     for(let v=Math.ceil((a-1e-8)/step)*step;v<=b+1e-8;v+=step){
+       let y=yy(v);
+       svg+='<line class="grid" x1="'+left+'" x2="'+(w-right)+'" y1="'+y+'" y2="'+y+'"/><text x="'+(left-6)+'" y="'+(y+3)+'" text-anchor="end">'+v.toFixed(decimals)+(pct?'%':'')+'</text>';
+     }
+     let tick=horizon<=10?2:horizon<=30?5:10;
+     if(size/tick<5&&horizon>=40)tick=15;
+     for(let v=Math.ceil(base/tick)*tick;v<=horizon;v+=tick){
+       const xp=x(v);
+       svg+='<line class="grid" x1="'+xp+'" y1="'+topY+'" x2="'+xp+'" y2="'+bottomY+'"/><text x="'+xp+'" y="136" text-anchor="middle">'+v+'</text>';
+     }
+     const line=(arr,cls,from)=>'<polyline class="'+cls+'" points="'+range.filter(i=>i>=from).map(i=>xx(i).toFixed(2)+','+yy(arr[i]).toFixed(2)).join(' ')+'"/>';
+     if(ref)svg+=line(data.map(d=>d[7]),'refline',skip);
+     svg+=line(vals,'trend thin',skip)+line(m,'trend',skip+4);
+     svg+='<line class="marker" y1="'+topY+'" y2="'+bottomY+'"/><circle r="3.8"/></svg>';
+     pane.style.setProperty('--ink','var(--chart-'+ink+','+({1:'#2162ac',2:'#087868',4:'#8548a3'})[ink]+')');
+     pane.innerHTML='<div class="flex"><div class="series"><span class="swatch"></span><b>'+title+'</b><small>'+unit+'</small></div><div class="reading"></div></div>'+svg;
+     at('plots').appendChild(pane);
+     const node=pane.querySelector('svg');
+     const pick=e=>{let p=e.clientX-node.getBoundingClientRect().left;index=range.reduce((i,k)=>Math.abs(xx(k)-p)<Math.abs(xx(i)-p)?k:i,skip); read()};
+     node.onpointermove=node.onpointerdown=pick;
+     return ()=>{let value=vals[index],x0=xx(index),y0=yy(value),pointer=pane.querySelector('.marker'),dot=pane.querySelector('circle');
+     pane.querySelector('.reading').textContent=(pct?value.toFixed(1)+'%':value.toFixed(4))+(ref?' / '+data[index][7].toFixed(4):'');
+     pointer.setAttribute('x1',x0);pointer.setAttribute('x2',x0);dot.setAttribute('cx',x0);dot.setAttribute('cy',y0)};
+   });
+   read();
+}
+function read(){let d=data[index],s=Math.round(d[1]);at('step').textContent='Iteration '+d[0]+' · '+Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';panels.forEach(fn=>fn())}
+at('train').onclick=()=>{mode=0;render()};at('fresh').onclick=()=>{mode=1;render()};at('zoom').onchange=render;
+at('plots').onkeydown=e=>{if(['ArrowLeft','ArrowRight','End','Home'].includes(e.key)){e.preventDefault();index=e.key==='Home'?0:e.key==='End'?last:index+(e.key==='ArrowRight'?1:-1);index=Math.max(Number(at('zoom').checked&&last>1),Math.min(index,last));read()}};
+window.onresize=render;render();
+</script></body></html>

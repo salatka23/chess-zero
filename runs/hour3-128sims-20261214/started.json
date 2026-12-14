@@ -1,0 +1,18 @@
+{
+  "start": "2026-12-14T10:42:49.537+02:00",
+  "start_iteration": 250,
+  "start_sha256": "4165f3b0fde1ffb592bf28c28aff2190f508cd249a7d75af7cfaff09273a761f",
+  "duration_s": 3600,
+  "settings": {
+    "games": 256,
+    "steps": 256,
+    "simulations": 128,
+    "batch_size": 128,
+    "replay_size": 500000,
+    "backend": "cpp",
+    "cuda_graphs": true,
+    "overlap": true,
+    "checkpoint_every": 5,
+    "eval_positions": 1024
+  }
+}

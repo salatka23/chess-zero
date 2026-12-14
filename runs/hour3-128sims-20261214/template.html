@@ -1,0 +1,101 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Chess Zero • Third hour</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,#193249);font:13px var(--font-sans,system-ui);font-variant-numeric:tabular-nums}
+header,.flex,.series,.key,nav,.legend{display:flex;align-items:center;gap:8px}
+header,.flex{justify-content:space-between}
+header{margin:4px 0 7px;flex-wrap:wrap}
+strong{font-size:15px;letter-spacing:-.02em}
+small,.key,footer,.muted,label{font-size:12px;color:var(--muted-foreground,#617388)}
+nav{flex-wrap:wrap;margin:7px 0 10px;gap:4px}
+button{color:inherit;background:transparent;border:1px solid var(--border,#d4dde2);border-radius:calc(var(--radius,8px)*.8);padding:5px 10px;font:inherit;cursor:pointer}
+button[aria-pressed=true]{background:var(--secondary,#e1edf6);font-weight:550}
+button:focus-visible,#plots:focus-visible{outline:2px solid var(--ring,#3d76ae);outline-offset:1px}
+label{display:flex;align-items:center;gap:5px;margin-left:auto;cursor:pointer}
+input{margin:0;accent-color:var(--chart-1,#1b639a)}
+.legend{margin:4px 0 13px;gap:15px;flex-wrap:wrap}
+.key{gap:6px}
+.key:before{content:'';width:18px;border-top:2px solid currentColor}
+.key.raw:before{opacity:.55;border-width:1px}
+.key.ref:before{border-top:2px dashed var(--chart-5,#d07b37)}
+section{margin-bottom:9px}
+.flex{padding:0 2px 0 0}
+.series{gap:7px}
+.swatch{width:9px;height:9px;border-radius:50%;background:var(--ink)}
+b,.reading{font-size:13px;font-weight:600}
+svg{display:block;width:100%;height:145px;cursor:crosshair;touch-action:pan-y;overflow:visible}
+svg text{font:11px var(--font-sans,system-ui);fill:var(--muted-foreground,#617388)}
+.grid{stroke:var(--border,#d4dde2);stroke-width:1;stroke-dasharray:3 3}
+.trend,.refline{fill:none;stroke:var(--ink);stroke-linecap:round;stroke-linejoin:round;stroke-width:2.2}
+.thin{stroke-width:1.15;opacity:.5}
+.refline{stroke:var(--chart-5,#d07b37);stroke-dasharray:5 4;stroke-width:1.6}
+.marker{stroke:var(--muted-foreground,#617388);stroke-dasharray:3 3;opacity:.65}
+circle{fill:var(--ink);stroke:var(--background,#fff);stroke-width:1.4}
+footer{line-height:1.5;margin:1px 0 4px}
+@media(max-width:540px){.series small{display:none}.legend{gap:6px 12px}.key,label{font-size:11px}button{padding:5px 7px;font-size:12px}strong{font-size:14px}}
+</style></head>
+<body>
+<header><strong>Hour 3 · MINUTE_LABEL minutes</strong><span id="step" class="muted"></span></header>
+<nav><button id="train" aria-pressed="true">Training loss</button><button id="fresh" aria-pressed="false">New positions</button><label><input id="zoom" type="checkbox">Skip first point</label></nav>
+<div class="legend"><span class="key raw">Each iteration</span><span class="key">5-iteration mean</span><span id="draw" class="key ref" style="display:none">Draw baseline</span></div>
+<div id="plots" role="group" tabindex="0" aria-label="Move the pointer or press arrow keys to inspect each iteration"></div>
+<footer>Elapsed minutes · Each plot has its own scale. Select an iteration with the pointer or arrow keys. <span id="about"></span></footer>
+<script>
+const data=DATA_ARRAY, at=id=>document.getElementById(id), last=data.length-1, horizon=MINUTE_LABEL;
+let mode=0,index=last,panels=[];
+const charts=[
+  [['Total loss','Policy + value', (d)=>d[2]+d[3],1],['Policy loss','All 4,672 outputs',d=>d[2],2],['Value loss','Mean squared error',d=>d[3],4]],
+  [['Legal first choice','Before the move filter',d=>d[4],2],['Legal move ranking','Legal-only cross-entropy',d=>d[5],1],['Value error','Model vs. always predicting a draw',d=>d[6],4]]];
+const left=47, right=10, topY=10, bottomY=119, width=()=>at('plots').getBoundingClientRect().width;
+function nice(x){let s=10**Math.floor(Math.log10(Math.max(1e-8,x)));return ([1,1.5,2,2.5,3,4,5,6,8,10].find(a=>a*s>=x)||10)*s}
+function render(){
+   const w=Math.max(222,width()),skip=Number(at('zoom').checked&&last>1),base=skip?Math.floor(data[1][1]/60):0;
+   const end=Math.max(horizon,data[last][1]/60),size=w-left-right;
+   function x(t){return left+(t-base)/(end-base)*size}
+   const xx=i=>x(data[i][1]/60),range=data.map((_,i)=>i).slice(skip);
+   index=Math.max(skip,index);
+   at('train').setAttribute('aria-pressed',mode===0);
+   at('fresh').setAttribute('aria-pressed',mode===1);
+   at('draw').style.display=mode?'flex':'none';
+   at('about').textContent=mode?'Each sample contains 1,024 new positions scored before training on them.':'The replay loss now includes illegal moves in the policy denominator.';
+   at('plots').replaceChildren();
+   panels=charts[mode].map(([title,unit,metric,ink],j)=>{
+     const pane=document.createElement('section'), vals=data.map(metric), pct=mode&&j===0, ref=mode&&j===2;
+     const m=vals.map((z,i)=>i<4?null:vals.slice(i-4,i+1).reduce((a,b)=>a+b)/5);
+     const plotted=vals.slice(skip).concat(ref?data.slice(skip).map(d=>d[7]):[]);
+     const lo=Math.min(...plotted),hi=Math.max(...plotted),gap=Math.max(.0005,hi-lo);
+     const step=nice(gap/3.6),a=Math.max(0,lo-gap*.12), b=hi+gap*.12;
+     const yy=v=>bottomY-(v-a)/(b-a)*(bottomY-topY);
+     const decimals=Math.max(0,Math.min(5,Math.ceil(-Math.log10(step))+Number(Math.abs(step*10**Math.ceil(-Math.log10(step))-Math.round(step*10**Math.ceil(-Math.log10(step))))>.001)));
+     let svg='<svg aria-hidden="true" viewBox="0 0 '+w+' 145">';
+     for(let v=Math.ceil((a-1e-8)/step)*step;v<=b+1e-8;v+=step){
+       let y=yy(v);
+       svg+='<line class="grid" x1="'+left+'" x2="'+(w-right)+'" y1="'+y+'" y2="'+y+'"/><text x="'+(left-6)+'" y="'+(y+3)+'" text-anchor="end">'+v.toFixed(decimals)+(pct?'%':'')+'</text>';
+     }
+     let tick=horizon<=10?2:horizon<=30?5:10;
+     if(size/tick<5&&horizon>=40)tick=15;
+     for(let v=Math.ceil(base/tick)*tick;v<=horizon;v+=tick){
+       const xp=x(v);
+       svg+='<line class="grid" x1="'+xp+'" y1="'+topY+'" x2="'+xp+'" y2="'+bottomY+'"/><text x="'+xp+'" y="136" text-anchor="middle">'+v+'</text>';
+     }
+     const line=(arr,cls,from)=>'<polyline class="'+cls+'" points="'+range.filter(i=>i>=from).map(i=>xx(i).toFixed(2)+','+yy(arr[i]).toFixed(2)).join(' ')+'"/>';
+     if(ref)svg+=line(data.map(d=>d[7]),'refline',skip);
+     svg+=line(vals,'trend thin',skip)+line(m,'trend',skip+4);
+     svg+='<line class="marker" y1="'+topY+'" y2="'+bottomY+'"/><circle r="3.8"/></svg>';
+     pane.style.setProperty('--ink','var(--chart-'+ink+','+({1:'#2162ac',2:'#087868',4:'#8548a3'})[ink]+')');
+     pane.innerHTML='<div class="flex"><div class="series"><span class="swatch"></span><b>'+title+'</b><small>'+unit+'</small></div><div class="reading"></div></div>'+svg;
+     at('plots').appendChild(pane);
+     const node=pane.querySelector('svg');
+     const pick=e=>{let p=e.clientX-node.getBoundingClientRect().left;index=range.reduce((i,k)=>Math.abs(xx(k)-p)<Math.abs(xx(i)-p)?k:i,skip); read()};
+     node.onpointermove=node.onpointerdown=pick;
+     return ()=>{let value=vals[index],x0=xx(index),y0=yy(value),pointer=pane.querySelector('.marker'),dot=pane.querySelector('circle');
+     pane.querySelector('.reading').textContent=(pct?value.toFixed(1)+'%':value.toFixed(4))+(ref?' / '+data[index][7].toFixed(4):'');
+     pointer.setAttribute('x1',x0);pointer.setAttribute('x2',x0);dot.setAttribute('cx',x0);dot.setAttribute('cy',y0)};
+   });
+   read();
+}
+function read(){let d=data[index],s=Math.round(d[1]);at('step').textContent='Iteration '+d[0]+' · '+Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';panels.forEach(fn=>fn())}
+at('train').onclick=()=>{mode=0;render()};at('fresh').onclick=()=>{mode=1;render()};at('zoom').onchange=render;
+at('plots').onkeydown=e=>{if(['ArrowLeft','ArrowRight','End','Home'].includes(e.key)){e.preventDefault();index=e.key==='Home'?0:e.key==='End'?last:index+(e.key==='ArrowRight'?1:-1);index=Math.max(Number(at('zoom').checked&&last>1),Math.min(index,last));read()}};
+window.onresize=render;render();
+</script></body></html>

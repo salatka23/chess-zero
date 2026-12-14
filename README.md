@@ -41,7 +41,7 @@ The policy target is a distribution of search visits. Subtracting its entropy fr
 
 The second hour resumed from iteration 187 with the existing optimizer, replay and RNG state. It used 128 simulations per move, 256 games and 256 SGD updates per iteration, batches of 128 and a 500,000-position replay buffer. The full policy loss now includes all 4,672 outputs. The two hours have different loss scales, search budgets and replay settings.
 
-The run ended at iteration 250 after 60 minutes and 38 seconds, including the last iteration. The 63 iterations generated 16,128 games, 2,281,883 training positions and 284,267,873 neural network evaluations. Training stayed in FP32. The desktop app loads this checkpoint through `runs/fp32/latest.pt`.
+The run ended at iteration 250 after 60 minutes and 38 seconds, including the last iteration. The 63 iterations generated 16,128 games, 2,281,883 training positions and 284,267,873 neural network evaluations. Training stayed in FP32.
 
 The following command repeats the settings in a fresh directory.
 
@@ -54,6 +54,22 @@ In the last ten iterations, value MSE averaged 0.468 on positions scored before 
 At 128 simulations per move for both models, iteration 250 scored 185 wins, 70 draws and 1 loss against iteration 187. Each model played both colors from the same 128 four-ply openings using seed 123. The 256-ply limit after the opening accounted for 31 of the draws. These results measure the combined changes and extra training against the previous model only.
 
 The local [run directory](runs/hour2-128sims-20261214/) contains the [before](runs/hour2-128sims-20261214/before.pt) and [after](runs/hour2-128sims-20261214/after-1h.pt) checkpoints, [loss curves](runs/hour2-128sims-20261214/loss.png), [fresh-position checks](runs/hour2-128sims-20261214/fresh.png), [CSV](runs/hour2-128sims-20261214/loss.csv), [match records](runs/hour2-128sims-20261214/match.json) and [legality results](runs/hour2-128sims-20261214/legality.json). Open `loss.html` locally for interactive curves.
+
+## Third hour on the RTX 5080
+
+The third hour continued from [iteration 250](runs/hour3-128sims-20261214/before.pt) to [iteration 308](runs/hour3-128sims-20261214/after-1h.pt). The model, optimizer, random generators and 500,000-position replay buffer carried over. The same FP32 configuration used 128 simulations per move, 256 games and 256 SGD updates of 128 samples per iteration. The desktop app loads the latest version through `runs/fp32/latest.pt`.
+
+The run completed its last iteration at 60 minutes and 15 seconds. It added 14,848 games, 2,264,305 training positions, 281,221,422 network evaluations and 14,848 SGD updates. Mean training loss fell from 2.562 in the first ten iterations to 2.498 in the last ten. Policy loss fell from 2.286 to 2.200 and value MSE rose from 0.276 to 0.299.
+
+On fresh positions from the last ten batches, value MSE averaged 0.516 against 0.760 for always predicting a draw. On the fixed 25,920 observations from the first-hour match, the raw policy's highest-scoring action was legal 98.83% of the time, up from 98.32%. The [fixed-position results](runs/hour3-128sims-20261214/legality.json) cover both match positions and random games.
+
+Iteration 308 won 152 games, drew 86 and lost 18 against iteration 250, scoring 76.2% of the available points. Both models used 128 simulations per move, playing both colors from 128 seeded openings. The 256-ply limit accounted for 31 of the draws. The [match records](runs/hour3-128sims-20261214/match.json) include every move. To repeat the comparison, run the following command.
+
+```sh
+python -m azchess match runs/hour3-128sims-20261214/after-1h.pt runs/hour3-128sims-20261214/before.pt --pairs 128 --simulations 128 --max-plies 256 --seed 123 --backend cpp --device cuda --cuda-graphs
+```
+
+[Training curves](runs/hour3-128sims-20261214/loss.png) · [Fresh-position checks](runs/hour3-128sims-20261214/fresh.png) · [Per-iteration CSV](runs/hour3-128sims-20261214/loss.csv) · [Interactive plots](runs/hour3-128sims-20261214/loss.html) · [Training settings](runs/hour3-128sims-20261214/started.json)
 
 ## Play against the checkpoint
 

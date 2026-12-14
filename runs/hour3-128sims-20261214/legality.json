@@ -1,0 +1,32 @@
+{
+  "before.pt": {
+    "match": {
+      "positions": 25920,
+      "legal_count": 25485,
+      "raw_legal_pct": 98.32175925925925,
+      "legal_mass_pct": 94.16193455825618
+    },
+    "random": {
+      "positions": 12048,
+      "legal_count": 11896,
+      "raw_legal_pct": 98.73837981407702,
+      "legal_mass_pct": 94.37637633061505
+    },
+    "iteration": 250
+  },
+  "after-1h.pt": {
+    "match": {
+      "positions": 25920,
+      "legal_count": 25617,
+      "raw_legal_pct": 98.83101851851852,
+      "legal_mass_pct": 95.32999674479167
+    },
+    "random": {
+      "positions": 12048,
+      "legal_count": 11943,
+      "raw_legal_pct": 99.12848605577689,
+      "legal_mass_pct": 95.3799061566235
+    },
+    "iteration": 308
+  }
+}
